@@ -931,8 +931,11 @@ export const COPY = {
     /** The host revealed the card: the player's own award for it. */
     awardPoints:     (points: number) => `+${points} ${points === 1 ? 'point' : 'points'}`,
     awardNone:       'No point for this card',
-    /** The player's own running total, shown only once a card is revealed. */
-    total:           (points: number) => `Your total: ${points} ${points === 1 ? 'point' : 'points'}`,
+    /**
+     * The player's own running total, shown only once a card is revealed. It
+     * says "so far" so it is not read as what this one card was worth.
+     */
+    total:           (points: number) => `Your total so far: ${points} ${points === 1 ? 'point' : 'points'}`,
     revealedBody:    'Waiting for the host to draw the next card.',
     // ── Standings, under a revealed card ──
     /** Heading of the standings on a player's phone. */
@@ -968,6 +971,10 @@ export const COPY = {
     predictSubmitBtn: 'Lock in both',
     /** Label above the featured player's second choice once it is sent. */
     yourPrediction:   'Your prediction',
+    /** Under a revealed prediction card: how the featured player scores on it. */
+    predictScoreFeatured: 'You score on this card when your prediction is the most popular guess among the other players.',
+    /** Under a revealed prediction card: how everyone else scores on it. */
+    predictScoreGuesser: (name: string) => `You score on this card when your guess matches ${name}'s own answer.`,
     // ── Dare and story cards ──
     /** Under the card's text while it is being performed: nothing to do on the phone. */
     performHints: {

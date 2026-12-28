@@ -335,6 +335,14 @@ export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) 
                   : COPY.cardDrawPlay.awardNone}
               </Text>
             )}
+            {/* A prediction card has no right answer, so it says how this player scores on it. */}
+            {prediction && !performance && (
+              <Text style={[styles.panelBody, { color: colors.mutedForeground }]} testID="card-draw-predict-scoring">
+                {prediction.role === 'featured'
+                  ? COPY.cardDrawPlay.predictScoreFeatured
+                  : COPY.cardDrawPlay.predictScoreGuesser(prediction.featuredName ?? COPY.cardDrawPlay.featuredFallback)}
+              </Text>
+            )}
             {/* A dare or story card: every phone shows who drew it and what the host gave them. */}
             {performance ? (
               <>
@@ -366,7 +374,7 @@ export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) 
               </>
             ) : yourAnswer}
             {screen.result && (
-              <Text style={[styles.total, { color: colors.accent }]}>
+              <Text style={[styles.total, { color: colors.accent, borderTopColor: colors.border }]} testID="card-draw-total">
                 {COPY.cardDrawPlay.total(screen.result.totalScore)}
               </Text>
             )}
@@ -415,7 +423,7 @@ const styles = StyleSheet.create({
   predictionLabel: { marginTop: 8 },
   predictHint: { fontSize: 14, fontWeight: '600', lineHeight: 20, color: '#ffe500' },
   award: { fontSize: 30, fontWeight: '900', textAlign: 'center', fontFamily: 'Manrope_800ExtraBold' },
-  total: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  total: { fontSize: 16, fontWeight: '700', textAlign: 'center', alignSelf: 'stretch', borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 14 },
   performedAward: { alignSelf: 'stretch', borderRadius: 16, borderWidth: 2, paddingHorizontal: 16, paddingVertical: 20, alignItems: 'center', gap: 6 },
   performedNumber: { fontSize: 72, lineHeight: 76, fontWeight: '900', fontVariant: ['tabular-nums'] },
   performedLabel: { fontSize: 16, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase', textAlign: 'center' },

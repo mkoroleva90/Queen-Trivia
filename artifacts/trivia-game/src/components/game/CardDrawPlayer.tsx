@@ -395,6 +395,14 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
                   : COPY.cardDrawPlay.awardNone}
               </h3>
             )}
+            {/* A prediction card has no right answer, so it says how this player scores on it. */}
+            {prediction && !performance && (
+              <p className="text-muted-foreground text-sm" data-testid="card-draw-predict-scoring">
+                {prediction.role === "featured"
+                  ? COPY.cardDrawPlay.predictScoreFeatured
+                  : COPY.cardDrawPlay.predictScoreGuesser(prediction.featuredName ?? COPY.cardDrawPlay.featuredFallback)}
+              </p>
+            )}
             {/* A dare or story card: every phone shows who drew it and what the host gave them. */}
             {performance ? (
               <>
@@ -430,7 +438,11 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
               </>
             ) : yourAnswer}
             {screen.result && (
-              <p className="text-base font-bold" style={{ color: "#ffe500" }}>
+              <p
+                className="border-t pt-4 text-base font-bold"
+                style={{ color: "#ffe500", borderColor: "rgba(255,255,255,.12)" }}
+                data-testid="card-draw-total"
+              >
                 {COPY.cardDrawPlay.total(screen.result.totalScore)}
               </p>
             )}
