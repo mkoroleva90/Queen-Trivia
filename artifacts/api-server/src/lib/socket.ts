@@ -77,6 +77,8 @@ export function initSocket(server: HTTPServer): IO {
     const recentGameJoinAt: number[] = [];
     const pendingGameJoins = new Set<number>();
     let inFlightGameJoins = 0;
+    // Clients that asked about a join while it was still being decided.
+    const gameJoinWaiters = new Map<number, Array<(joined: boolean) => void>>();
 
     async function refreshAuthorization(): Promise<boolean> {
       if (bearerToken) {
@@ -131,6 +133,11 @@ export function initSocket(server: HTTPServer): IO {
     function releaseGameJoin(gameId: number): void {
       pendingGameJoins.delete(gameId);
       inFlightGameJoins = Math.max(0, inFlightGameJoins - 1);
+      // The join is decided: tell everyone who asked whether it succeeded.
+      const joined = socket.rooms.has(`game:${gameId}`);
+      const waiters = gameJoinWaiters.get(gameId) ?? [];
+      gameJoinWaiters.delete(gameId);
+      for (const confirm of waiters) confirm(joined);
     }
 
     socket.on("lobby:join", async () => {
@@ -150,20 +157,47 @@ export function initSocket(server: HTTPServer): IO {
       );
     });
 
-    socket.on("game:join", async (gameId: number) => {
+    socket.on("game:join", async (gameId: number, ack?: (joined: boolean) => void) => {
+      // A client may ask to be told whether it ended up in the room. The
+      // answer is only ever yes or no, and never throws back into the handler.
+      const confirm = (joined: boolean): void => {
+        if (typeof ack !== "function") return;
+        try {
+          ack(joined);
+        } catch (err) {
+          logger.debug({ err, socketId: socket.id }, "game:join acknowledgement failed");
+        }
+      };
       if (!(await refreshAuthorization())) return;
       if (!req.session.userId && !req.session.isAdmin) {
         logger.debug({ socketId: socket.id }, "Unauthenticated game:join rejected");
+        confirm(false);
         return;
       }
       if (!Number.isSafeInteger(gameId) || gameId <= 0) {
         logger.debug({ socketId: socket.id, gameId }, "game:join rejected: invalid game ID");
+        confirm(false);
+        return;
+      }
+      if (socket.rooms.has(`game:${gameId}`)) {
+        // Already in the room: nothing to do but say so.
+        confirm(true);
+        return;
+      }
+      if (pendingGameJoins.has(gameId)) {
+        // An earlier join for this game is still being decided; answer then.
+        if (typeof ack === "function") {
+          gameJoinWaiters.set(gameId, [...(gameJoinWaiters.get(gameId) ?? []), confirm]);
+        }
         return;
       }
       if (!reserveGameJoin(gameId)) {
         logger.debug({ socketId: socket.id, gameId }, "game:join rejected: rate or concurrency limit");
+        confirm(false);
         return;
       }
+      // Answered when the join is released, whichever way it went.
+      if (typeof ack === "function") gameJoinWaiters.set(gameId, [confirm]);
 
       if (req.session.isAdmin) {
         const adminAccountId = req.session.adminAccountId;

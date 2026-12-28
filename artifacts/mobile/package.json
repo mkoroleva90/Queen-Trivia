@@ -24,6 +24,7 @@
     "@types/react-dom": "~19.1.7",
     "@ungap/structured-clone": "^1.3.0",
     "@workspace/api-client-react": "workspace:*",
+    "@workspace/card-draw-sync": "workspace:*",
     "@workspace/copy": "workspace:*",
     "@workspace/live-tally": "workspace:*",
     "@workspace/socket-contract": "workspace:*",

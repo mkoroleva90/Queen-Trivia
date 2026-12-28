@@ -31,6 +31,13 @@
  * then the game's Card Draw state row (exclusive) — so the steps of a round
  * happen one at a time per game. An answer is either stored before the lock
  * or refused; it can never land after it.
+ *
+ * After a change is committed, connected devices are told that the game has
+ * a new revision — the game's id and the revision, nothing else — and each
+ * refetches the view for its own role:
+ *   - round:changed, to everyone in the game: a card was opened, locked,
+ *     revealed or put away.
+ *   - round:progress, to the host only: a response was recorded.
  */
 
 import { Router, type IRouter, type Response } from "express";
@@ -177,29 +184,48 @@ async function lockLiveState(
   return { kind: "ok", state };
 }
 
-/** Record a change: every one raises the revision, so a client can drop a stale view. */
+/**
+ * Record a change: every one raises the revision, so a client can drop a
+ * stale view. Returns the new revision.
+ */
 async function saveState(
   tx: Tx,
   gameId: number,
   changes: Partial<Pick<CardDrawGame, "phase" | "activeRoundId">>,
-): Promise<void> {
-  await tx
+): Promise<number> {
+  const [saved] = await tx
     .update(cardDrawGamesTable)
     .set({
       ...changes,
       revision: sql`${cardDrawGamesTable.revision} + 1`,
       updatedAt: sql`clock_timestamp()`,
     })
-    .where(eq(cardDrawGamesTable.gameId, gameId));
+    .where(eq(cardDrawGamesTable.gameId, gameId))
+    .returning({ revision: cardDrawGamesTable.revision });
+  return saved!.revision;
 }
 
-/** Put a revealed card away: the game goes back to waiting for a draw. */
-async function closeRound(tx: Tx, gameId: number, roundId: number): Promise<void> {
+// ── Telling connected devices ────────────────────────────────────────────────
+// Called only after the transaction has committed, so a device that refetches
+// on the signal always finds at least this revision.
+
+/** A card was opened, locked, revealed or put away: everyone in the game refetches. */
+function announceRoundChanged(gameId: number, revision: number): void {
+  safeEmit(`game:${gameId}`, "round:changed", { gameId, revision });
+}
+
+/** A response was recorded: the host screen refetches. Players are not told. */
+function announceRoundProgress(gameId: number, revision: number): void {
+  safeEmit(`game:host:${gameId}`, "round:progress", { gameId, revision });
+}
+
+/** Put a revealed card away: the game goes back to waiting for a draw. Returns the new revision. */
+async function closeRound(tx: Tx, gameId: number, roundId: number): Promise<number> {
   await tx
     .update(cardDrawRoundsTable)
     .set({ closedAt: sql`clock_timestamp()` })
     .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
-  await saveState(tx, gameId, { phase: "waiting_for_draw", activeRoundId: null });
+  return saveState(tx, gameId, { phase: "waiting_for_draw", activeRoundId: null });
 }
 
 // ── Reading a round ──────────────────────────────────────────────────────────
@@ -483,6 +509,7 @@ router.post("/games/:gameId/card-draw/rounds", requireAdmin, async (req, res): P
     return;
   }
   res.status(201).json(outcome.view);
+  announceRoundChanged(gameId, outcome.view.revision);
 });
 
 // ── Player: answer or pass ───────────────────────────────────────────────────
@@ -566,8 +593,8 @@ router.post(
           submittedAt: sql`clock_timestamp()`,
         })
         .returning();
-      await saveState(tx, gameId, {});
-      return { kind: "ok" as const, receipt: toReceipt(active, created!) };
+      const revision = await saveState(tx, gameId, {});
+      return { kind: "ok" as const, revision, receipt: toReceipt(active, created!) };
     });
 
     if (outcome.kind === "refused") {
@@ -577,6 +604,7 @@ router.post(
     }
     // A receipt only: nothing here says whether the answer was right.
     res.status(201).json(outcome.receipt);
+    announceRoundProgress(gameId, outcome.revision);
   },
 );
 
@@ -603,7 +631,8 @@ router.post(
 
       if (state.activeRoundId !== roundId) return REFUSED.roundNotCurrent;
 
-      if (state.phase === "open") {
+      const changed = state.phase === "open";
+      if (changed) {
         await tx
           .update(cardDrawRoundsTable)
           .set({ lockedAt: sql`clock_timestamp()` })
@@ -615,7 +644,7 @@ router.post(
       }
       // Locking a card that is already locked changes nothing and succeeds,
       // so a repeated tap is harmless.
-      return { kind: "ok" as const, view: await buildHostView(tx, gameId) };
+      return { kind: "ok" as const, changed, view: await buildHostView(tx, gameId) };
     });
 
     if (outcome.kind === "refused") {
@@ -623,6 +652,7 @@ router.post(
       return;
     }
     res.json(outcome.view);
+    if (outcome.changed) announceRoundChanged(gameId, outcome.view.revision);
   },
 );
 
@@ -653,7 +683,8 @@ router.post(
       // Only a locked card is scored. Once it is revealed the awards and
       // totals are in place, so a retry or a second tap skips straight to
       // the same board and scores nothing again.
-      if (state.phase === "locked") {
+      const changed = state.phase === "locked";
+      if (changed) {
         const active = await loadRound(tx, gameId, roundId);
         if (!active) return REFUSED.roundNotCurrent;
         if (!active.question) return REFUSED.cardNotPlayable;
@@ -732,7 +763,7 @@ router.post(
           .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
         await saveState(tx, gameId, { phase: "revealed" });
       }
-      return { kind: "ok" as const, view: await buildHostView(tx, gameId) };
+      return { kind: "ok" as const, changed, view: await buildHostView(tx, gameId) };
     });
 
     if (outcome.kind === "refused") {
@@ -740,6 +771,7 @@ router.post(
       return;
     }
     res.json(outcome.view);
+    if (outcome.changed) announceRoundChanged(gameId, outcome.view.revision);
   },
 );
 
@@ -764,7 +796,8 @@ router.post(
       if (locked.kind === "refused") return locked;
       const { state } = locked;
 
-      if (state.activeRoundId === roundId) {
+      const changed = state.activeRoundId === roundId;
+      if (changed) {
         if (state.phase !== "revealed") return REFUSED.roundNotRevealed;
         await closeRound(tx, gameId, roundId);
       } else {
@@ -776,7 +809,7 @@ router.post(
           .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
         if (!round?.closedAt) return REFUSED.roundNotCurrent;
       }
-      return { kind: "ok" as const, view: await buildHostView(tx, gameId) };
+      return { kind: "ok" as const, changed, view: await buildHostView(tx, gameId) };
     });
 
     if (outcome.kind === "refused") {
@@ -784,6 +817,7 @@ router.post(
       return;
     }
     res.json(outcome.view);
+    if (outcome.changed) announceRoundChanged(gameId, outcome.view.revision);
   },
 );
 
@@ -831,9 +865,11 @@ router.post("/games/:gameId/card-draw/finish", requireAdmin, async (req, res): P
       const playedCards = played?.count ?? 0;
       return { playedCards, unplayedCards: (cards?.count ?? 0) - playedCards };
     };
-    const finished = async (justNow: boolean) => ({
+    const finished = async (justNow: boolean, closedRevision: number | null = null) => ({
       kind: "ok" as const,
       justNow,
+      // Set when finishing also put a revealed card away.
+      closedRevision,
       result: CardDrawFinishResultSchema.parse({ gameId, status: "completed", ...(await cardCounts()) }),
     });
 
@@ -851,16 +887,16 @@ router.post("/games/:gameId/card-draw/finish", requireAdmin, async (req, res): P
     }
 
     // Put the revealed card away, so the game ends between rounds.
-    if (state?.phase === "revealed" && state.activeRoundId != null) {
-      await closeRound(tx, gameId, state.activeRoundId);
-    }
+    const closedRevision = state?.phase === "revealed" && state.activeRoundId != null
+      ? await closeRound(tx, gameId, state.activeRoundId)
+      : null;
 
     // Same as ending any game: completed, and its room code freed for reuse.
     await tx
       .update(gamesTable)
       .set({ status: "completed", accessCode: null })
       .where(eq(gamesTable.id, gameId));
-    return finished(true);
+    return finished(true, closedRevision);
   });
 
   if (outcome.kind === "refused") {
@@ -869,6 +905,7 @@ router.post("/games/:gameId/card-draw/finish", requireAdmin, async (req, res): P
   }
   const result: CardDrawFinishResult = outcome.result;
   res.json(result);
+  if (outcome.closedRevision !== null) announceRoundChanged(gameId, outcome.closedRevision);
   if (outcome.justNow) safeEmit(`game:${gameId}`, "game:ended", { gameId });
 });
 

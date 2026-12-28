@@ -12,7 +12,7 @@
  * Player screens use `useLobbySocket` / `useGameSocket`.
  * Admin screens use `useAdminGameSocket`.
  */
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import * as SecureStore from 'expo-secure-store';
 import { PLAYER_TOKEN_KEY } from '@/context/AuthContext';
@@ -132,10 +132,30 @@ export function useGameSocket(
     }) => void;
     onGameEnded?: (p: { gameId: number }) => void;
     onPlayerKicked?: (p: { gameId: number; userId: number }) => void;
+    /** Card Draw — the game moved to a new revision. */
+    onRoundChanged?: (p: { gameId: number; revision: number }) => void;
+    /** The server answered whether this socket is in the game's room. */
+    onJoined?: (joined: boolean) => void;
+    /** Called every time the socket (re)connects. */
+    onConnect?: () => void;
+    /** Called every time the socket loses its connection. */
+    onDisconnect?: () => void;
   },
 ) {
   const cbRef = useRef(callbacks);
   cbRef.current = callbacks;
+
+  // Ask to join the game's room and report the server's answer. Safe to
+  // repeat: the server confirms at once when the socket is already in.
+  const rejoin = useCallback(() => {
+    if (!gameId) return;
+    const socket = getPlayerSocket();
+    if (socket.connected) {
+      socket.emit('game:join', gameId, (joined) => cbRef.current.onJoined?.(joined));
+    } else {
+      socket.connect();
+    }
+  }, [gameId]);
 
   useEffect(() => {
     if (!gameId) return;
@@ -143,7 +163,16 @@ export function useGameSocket(
     const socket = getPlayerSocket();
 
     function onConnect() {
-      socket.emit('game:join', gameId!);
+      socket.emit('game:join', gameId!, (joined) => cbRef.current.onJoined?.(joined));
+      cbRef.current.onConnect?.();
+    }
+
+    function onDisconnect() {
+      cbRef.current.onDisconnect?.();
+    }
+
+    function onRoundChanged(p: { gameId: number; revision: number }) {
+      if (p.gameId === gameId) cbRef.current.onRoundChanged?.(p);
     }
 
     function onAnswerSubmitted(p: {
@@ -163,24 +192,30 @@ export function useGameSocket(
     }
 
     socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    socket.on('round:changed', onRoundChanged);
     socket.on('answer:submitted', onAnswerSubmitted);
     socket.on('game:ended', onGameEnded);
     socket.on('player:kicked', onPlayerKicked);
 
     if (socket.connected) {
-      socket.emit('game:join', gameId);
+      socket.emit('game:join', gameId, (joined) => cbRef.current.onJoined?.(joined));
     } else {
       socket.connect();
     }
 
     return () => {
       socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+      socket.off('round:changed', onRoundChanged);
       socket.off('answer:submitted', onAnswerSubmitted);
       socket.off('game:ended', onGameEnded);
       socket.off('player:kicked', onPlayerKicked);
       socket.disconnect();
     };
   }, [gameId]);
+
+  return { rejoin };
 }
 
 // ─── Admin hooks ──────────────────────────────────────────────────────────────
@@ -214,6 +249,12 @@ export function useAdminGameSocket(
       isCorrect: boolean;
     }) => void;
     onGameEnded?: (p: { gameId: number }) => void;
+    /** Card Draw — the game moved to a new revision. */
+    onRoundChanged?: (p: { gameId: number; revision: number }) => void;
+    /** Card Draw, host room only — a response was recorded. */
+    onRoundProgress?: (p: { gameId: number; revision: number }) => void;
+    /** The server answered whether this socket is in the game's room. */
+    onJoined?: (joined: boolean) => void;
     /** Called every time the socket (re)connects. */
     onConnect?: () => void;
     /** Called every time the socket loses its connection. */
@@ -223,14 +264,34 @@ export function useAdminGameSocket(
   const cbRef = useRef(callbacks);
   cbRef.current = callbacks;
 
+  // Ask to join the game's room and report the server's answer. Safe to
+  // repeat: the server confirms at once when the socket is already in.
+  const rejoin = useCallback(() => {
+    if (!gameId) return;
+    const socket = getAdminSocket();
+    if (socket.connected) {
+      socket.emit('game:join', gameId, (joined) => cbRef.current.onJoined?.(joined));
+    } else {
+      socket.connect();
+    }
+  }, [gameId]);
+
   useEffect(() => {
     if (!gameId) return;
 
     const socket = getAdminSocket();
 
     function onConnect() {
-      socket.emit('game:join', gameId!);
+      socket.emit('game:join', gameId!, (joined) => cbRef.current.onJoined?.(joined));
       cbRef.current.onConnect?.();
+    }
+
+    function onRoundChanged(p: { gameId: number; revision: number }) {
+      if (p.gameId === gameId) cbRef.current.onRoundChanged?.(p);
+    }
+
+    function onRoundProgress(p: { gameId: number; revision: number }) {
+      if (p.gameId === gameId) cbRef.current.onRoundProgress?.(p);
     }
 
     function onDisconnect() {
@@ -260,12 +321,14 @@ export function useAdminGameSocket(
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    socket.on('round:changed', onRoundChanged);
+    socket.on('round:progress', onRoundProgress);
     socket.on('answer:graded', onAnswerGraded);
     socket.on('answer:reviewed', onAnswerReviewed);
     socket.on('game:ended', onGameEnded);
 
     if (socket.connected) {
-      socket.emit('game:join', gameId);
+      socket.emit('game:join', gameId, (joined) => cbRef.current.onJoined?.(joined));
     } else {
       socket.connect();
     }
@@ -273,10 +336,14 @@ export function useAdminGameSocket(
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      socket.off('round:changed', onRoundChanged);
+      socket.off('round:progress', onRoundProgress);
       socket.off('answer:graded', onAnswerGraded);
       socket.off('answer:reviewed', onAnswerReviewed);
       socket.off('game:ended', onGameEnded);
       socket.disconnect();
     };
   }, [gameId]);
+
+  return { rejoin };
 }

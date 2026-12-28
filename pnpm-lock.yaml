@@ -297,6 +297,9 @@ importers:
       '@workspace/api-client-react':
         specifier: workspace:*
         version: link:../../lib/api-client-react
+      '@workspace/card-draw-sync':
+        specifier: workspace:*
+        version: link:../../lib/card-draw-sync
       '@workspace/copy':
         specifier: workspace:*
         version: link:../../lib/copy
@@ -711,6 +714,9 @@ importers:
       '@workspace/api-client-react':
         specifier: workspace:*
         version: link:../../lib/api-client-react
+      '@workspace/card-draw-sync':
+        specifier: workspace:*
+        version: link:../../lib/card-draw-sync
       '@workspace/copy':
         specifier: workspace:*
         version: link:../../lib/copy
@@ -813,6 +819,8 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 3.25.76
+
+  lib/card-draw-sync: {}
 
   lib/copy: {}
 

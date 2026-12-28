@@ -42,11 +42,26 @@ export type ServerToClientEvents = {
   }) => void;
   /** Emitted when a host removes a player. Clients check userId against their own. */
   "player:kicked": (payload: { gameId: number; userId: number }) => void;
+  /**
+   * Card Draw: the game moved to a new revision (a card was opened, locked,
+   * revealed or put away). Sent to everyone in the game room. It carries no
+   * content: each client refetches the snapshot for its own role.
+   */
+  "round:changed": (payload: { gameId: number; revision: number }) => void;
+  /**
+   * Card Draw, host room only: a response to the card in play was recorded.
+   * It does not say whose or what; the host screen refetches its snapshot.
+   */
+  "round:progress": (payload: { gameId: number; revision: number }) => void;
 };
 
 // ── Client → Server ──────────────────────────────────────────────────────────
 
 export type ClientToServerEvents = {
   "lobby:join": () => void;
-  "game:join": (gameId: number) => void;
+  /**
+   * Join a game's room. With `ack`, the server answers whether this socket is
+   * in the room once the join has been decided.
+   */
+  "game:join": (gameId: number, ack?: (joined: boolean) => void) => void;
 };

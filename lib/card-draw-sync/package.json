@@ -1,0 +1,12 @@
+{
+  "name": "@workspace/card-draw-sync",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test src/cardDrawSync.test.ts"
+  }
+}
