@@ -40,6 +40,8 @@ type Participant = {
   rank: number;
   correctCount: number;
   totalAnswered: number;
+  /** What correctCount is out of. In Card Draw a dare or story card counts only for the player who drew it. */
+  totalQuestions?: number;
 };
 
 type GameResults = {
@@ -245,7 +247,7 @@ export default function ResultsScreen() {
 
   const handleShare = async () => {
     const shareText = me
-      ? buildShareText({ score: me.totalScore, rank: me.rank, playerCount: participants.length, topic: game.topic, correct: me.correctCount, questions: totalQuestions })
+      ? buildShareText({ score: me.totalScore, rank: me.rank, playerCount: participants.length, topic: game.topic, correct: me.correctCount, questions: me.totalQuestions ?? totalQuestions })
       : COPY.results.shareFallback(game.topic);
     if (Platform.OS === 'web') {
       try {
@@ -326,7 +328,7 @@ export default function ResultsScreen() {
               <Text style={[styles.myRank, { color: colors.accent }]}>#{me.rank}</Text>
               <Text style={[styles.myName, { color: colors.foreground }]}>{me.userName}</Text>
               <Text style={[styles.myAccuracy, { color: colors.mutedForeground }]}>
-                {COPY.results.correctOf(me.correctCount, totalQuestions)}
+                {COPY.results.correctOf(me.correctCount, me.totalQuestions ?? totalQuestions)}
               </Text>
             </View>
             <Text style={[styles.myScore, { color: colors.accent }]}>{me.totalScore}</Text>

@@ -565,16 +565,18 @@ describe("Card Draw — dare and story cards for a table of five", () => {
     ]) {
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(res.body.totalQuestions, 3);
+      // The last figure is what each player's correct count is out of: the
+      // trivia card for everyone, plus the dare or story that was their own.
       assert.deepEqual(
         res.body.participants
-          .map((row: Record<string, unknown>) => [row.userName, row.totalScore, row.rank, row.correctCount])
+          .map((row: Record<string, unknown>) => [row.userName, row.totalScore, row.rank, row.correctCount, row.totalQuestions])
           .sort(),
         [
-          [marigold.name, 1, 2, 1],
-          [thaddeus.name, 4, 1, 1],
-          [juniper.name, 0, 3, 0],
-          [caspian.name, 0, 3, 0],
-          [ottoline.name, 0, 3, 0],
+          [marigold.name, 1, 2, 1, 1],
+          [thaddeus.name, 4, 1, 1, 2],
+          [juniper.name, 0, 3, 0, 2],
+          [caspian.name, 0, 3, 0, 1],
+          [ottoline.name, 0, 3, 0, 1],
         ].sort(),
       );
     }
@@ -586,9 +588,12 @@ describe("Card Draw — dare and story cards for a table of five", () => {
     const [header, ...rows] = parseCsv(res.text);
     assert.deepEqual(header, ["Rank", "Player Name", "Total Score", "Correct", "Total Questions", "Accuracy %"]);
     const byName = new Map(rows.map((row) => [row[1]!, row]));
-    assert.deepEqual(byName.get(thaddeus.name)!.slice(0, 5), ["1", thaddeus.name, "4", "1", "3"]);
-    assert.deepEqual(byName.get(marigold.name)!.slice(0, 5), ["2", marigold.name, "1", "1", "3"]);
-    assert.deepEqual(byName.get(juniper.name)!.slice(0, 5), ["3", juniper.name, "0", "0", "3"]);
+    // A dare or story card counts only for the player who drew it, so a
+    // player who got everything they could is on 100%.
+    assert.deepEqual(byName.get(thaddeus.name), ["1", thaddeus.name, "4", "1", "2", "50"]);
+    assert.deepEqual(byName.get(marigold.name), ["2", marigold.name, "1", "1", "1", "100"]);
+    assert.deepEqual(byName.get(juniper.name), ["3", juniper.name, "0", "0", "2", "0"]);
+    assert.deepEqual(byName.get(caspian.name), ["3", caspian.name, "0", "0", "1", "0"]);
 
     const awarded = await pool.query<{ user_id: number; total: number }>(
       "SELECT user_id, sum(points)::int AS total FROM card_draw_awards WHERE game_id = $1 GROUP BY user_id",
@@ -800,10 +805,17 @@ describe("Card Draw — a 15-card deck of five trivia, five predict, two dare an
       results.body.participants.map((row: { totalScore: number; rank: number }) => [row.totalScore, row.rank]),
       Array.from({ length: 5 }, () => [15, 1]),
     );
+    // Each player got all eleven cards they could score on: ten for everyone
+    // and the one they drew. The four cards other players drew are not theirs.
+    assert.deepEqual(
+      results.body.participants.map((row: { correctCount: number; totalQuestions: number }) => [row.correctCount, row.totalQuestions]),
+      Array.from({ length: 5 }, () => [11, 11]),
+    );
     const csv = await asHost(owner).get(`/api/games/${game.id}/results/export.csv`);
     const [, ...rows] = parseCsv(csv.text);
     assert.equal(rows.length, 5);
     for (const row of rows) assert.deepEqual([row[0], row[2]], ["1", "15"]);
+    for (const row of rows) assert.deepEqual(row.slice(3), ["11", "11", "100"]);
 
     // The player's own review carries the five points of the card they drew.
     const mine = await asPlayer(players[0]!).get(`/api/games/${game.id}/users/${players[0]!.userId}/answers`);

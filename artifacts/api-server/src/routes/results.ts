@@ -37,6 +37,33 @@ async function countRevealedCards(gameId: number): Promise<number> {
   .then((r) => r[0]?.count ?? 0);
 }
 
+// A dare or story card belongs to the player who drew it: nobody else could
+// score on it. So in Card Draw each player is counted over the cards everyone
+// answered plus the dare and story cards that were their own. Every other
+// game counts every player over all of its questions.
+async function questionCounter(
+ playMode: string,
+ gameId: number,
+ totalQuestions: number,
+): Promise<(userId: number) => number> {
+ if (playMode !== "card_draw") return () => totalQuestions;
+ const rows = await db
+  .select({
+   performerUserId: cardDrawRoundsTable.performerUserId,
+   count: sql<number>`count(*)::int`,
+  })
+  .from(cardDrawRoundsTable)
+  .where(and(
+   eq(cardDrawRoundsTable.gameId, gameId),
+   isNotNull(cardDrawRoundsTable.revealedAt),
+   isNull(cardDrawRoundsTable.voidedAt),
+  ))
+  .groupBy(cardDrawRoundsTable.performerUserId);
+ const forEveryone = rows.find((row) => row.performerUserId === null)?.count ?? 0;
+ const own = new Map(rows.filter((row) => row.performerUserId !== null).map((row) => [row.performerUserId!, row.count]));
+ return (userId) => forEveryone + (own.get(userId) ?? 0);
+}
+
 // One point per card makes level scores common in Card Draw, so players level
 // on points share a rank (1, 1, 3) and there can be more than one winner.
 // Every other game keeps its ranks by position.
@@ -123,10 +150,14 @@ const enriched = participants.map((p, i) => {
   .then((r) => r[0]?.count ?? 0);
 
 
+  // What each player's correct count is out of.
+  const questionsFor = await questionCounter(game.playMode, gameId, totalQuestions);
+  const counted = enriched.map((p) => ({ ...p, totalQuestions: questionsFor(p.userId) }));
+
   const responseGame = req.session.isAdmin === true
     ? game
     : { ...game, accessCode: null, brief: null };
-  res.json(toJsonSafe({ game: responseGame, participants: enriched, totalQuestions }));
+  res.json(toJsonSafe({ game: responseGame, participants: counted, totalQuestions }));
 });
 
 
@@ -309,6 +340,8 @@ const totalQuestions = game.playMode === "card_draw"
 
 const statsMap = new Map(answerStats.map((s) => [s.userId, s]));
 const ranks = rankParticipants(game.playMode, participants);
+// What each player's correct count is out of.
+const questionsFor = await questionCounter(game.playMode, gameId, totalQuestions);
 
 
 const escapeCsv = (v: string | number) => {
@@ -325,8 +358,9 @@ const escapeCsv = (v: string | number) => {
  const rows = participants.map((p, i) => {
   const s = statsMap.get(p.userId);
   const correct = s?.correctCount ?? 0;
-  const accuracy = totalQuestions > 0 ? Math.round((correct / totalQuestions) * 100) : 0;
-  return [ranks[i]!, p.userName, p.totalScore, correct, totalQuestions,accuracy].map(escapeCsv).join(",");
+  const playerQuestions = questionsFor(p.userId);
+  const accuracy = playerQuestions > 0 ? Math.round((correct / playerQuestions) * 100) : 0;
+  return [ranks[i]!, p.userName, p.totalScore, correct, playerQuestions,accuracy].map(escapeCsv).join(",");
  });
 
 

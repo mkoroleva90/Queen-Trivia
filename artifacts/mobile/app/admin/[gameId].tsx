@@ -49,6 +49,7 @@ import { COPY } from '@workspace/copy';
 import { isCardDrawPerformanceType, questionTypesOffered } from '@workspace/card-draw-setup';
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from '@/components/admin/OpenTdbQuestionMixSelector';
 import { CardDrawDeckPanel } from '@/components/admin/CardDrawDeckPanel';
+import { useCardDrawFinaleQuestionId } from '@/lib/cardDrawSetupApi';
 import { PredictionChoicesEditor } from '@/components/admin/PredictionChoicesEditor';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -1932,6 +1933,8 @@ export default function GameDetailScreen() {
   const { data: games } = useListGames();
   const game = useMemo(() => games?.find((g) => g.id === gameId), [games, gameId]);
   const { data: questions, isLoading } = useListGameQuestions(gameId);
+  // A Card Draw game's grand finale is never scored, so its row shows no points.
+  const finaleQuestionId = useCardDrawFinaleQuestionId(game);
   const createQuestion = useCreateQuestion();
   const updateQuestion = useUpdateQuestion();
   const deleteQuestion = useDeleteQuestion();
@@ -2134,7 +2137,13 @@ export default function GameDetailScreen() {
                   <Text style={[s.typeTagText, { color: colors.mutedForeground }]}>{COPY.source.manual}</Text>
                 </View>
               )}
-              <Text style={[s.qPoints, { color: colors.accent }]}>{q.points}{COPY.gameplay.scorePtsSuffix}</Text>
+              {q.id === finaleQuestionId ? (
+                <Text style={[s.qPoints, s.qFinale, { color: colors.accent }]} numberOfLines={2} testID="question-finale-no-points">
+                  {COPY.cardDrawSetup.finaleNoPoints}
+                </Text>
+              ) : (
+                <Text style={[s.qPoints, { color: colors.accent }]}>{q.points}{COPY.gameplay.scorePtsSuffix}</Text>
+              )}
               <Text style={[s.qNum, { color: colors.mutedForeground }]}>#{idx + 1}</Text>
             </View>
 
@@ -2170,7 +2179,7 @@ export default function GameDetailScreen() {
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [colors, deletingId, sourceFilter],
+    [colors, deletingId, sourceFilter, finaleQuestionId],
   );
 
   // Card Draw: the opt-in and the number printed on each question's card.
@@ -2485,6 +2494,8 @@ const styles = (colors: ReturnType<typeof useColors>) =>
     typeTag: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
     typeTagText: { fontSize: 11, fontFamily: 'Manrope_700Bold' },
     qPoints: { marginLeft: 'auto', fontSize: 13, fontFamily: 'Manrope_600SemiBold' },
+    // The finale's label is longer than a points figure: let it wrap inside the row.
+    qFinale: { flexShrink: 1, textAlign: 'right' },
     qNum: { fontSize: 12 },
     qText: { fontSize: 14, lineHeight: 20 },
     qActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },

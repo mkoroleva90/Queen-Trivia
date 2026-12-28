@@ -30,6 +30,8 @@ type Participant = {
   rank: number;
   correctCount: number;
   totalAnswered: number;
+  /** What correctCount is out of. In Card Draw a dare or story card counts only for the player who drew it. */
+  totalQuestions?: number;
 };
 
 type GameResults = {
@@ -326,9 +328,9 @@ export default function AdminResultsScreen() {
             <View style={s.playerInfo}>
               <Text style={[s.playerName, { color: colors.foreground }]}>{p.userName}</Text>
               <Text style={[s.playerSub, { color: colors.mutedForeground }]}>
-                {COPY.adminResults.correctOf(p.correctCount, results?.totalQuestions ?? p.totalAnswered)}
-                {(results?.totalQuestions ?? 0) > 0
-                  ? COPY.adminResults.pctSuffix(Math.round((p.correctCount / (results?.totalQuestions ?? 1)) * 100))
+                {COPY.adminResults.correctOf(p.correctCount, p.totalQuestions ?? results?.totalQuestions ?? p.totalAnswered)}
+                {(p.totalQuestions ?? results?.totalQuestions ?? 0) > 0
+                  ? COPY.adminResults.pctSuffix(Math.round((p.correctCount / (p.totalQuestions ?? results?.totalQuestions ?? 1)) * 100))
                   : ''}
                 {results?.game?.hostUserId && p.userId === results.game.hostUserId && (results.totalQuestions - p.totalAnswered) > 0
                   ? COPY.adminResults.unansweredSuffix(results.totalQuestions - p.totalAnswered)

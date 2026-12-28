@@ -73,6 +73,23 @@ export function useCardDrawAvailability(): CardDrawAvailability {
   return data ?? UNAVAILABLE;
 }
 
+/**
+ * The question a Card Draw game keeps for its grand finale, by id. Null for a
+ * game with no finale, and for any game that is not Card Draw. The finale is
+ * never scored, so lists of a game's questions show it without points.
+ */
+export function useCardDrawFinaleQuestionId(game: { id: number; playMode?: string } | null | undefined): number | null {
+  const enabled = game?.playMode === "card_draw";
+  const { data: deck } = useQuery({
+    queryKey: cardDrawDeckKey(game?.id ?? 0),
+    queryFn: () => fetchCardDrawDeck(game?.id ?? 0),
+    enabled,
+    retry: false,
+  });
+  if (!enabled || !deck || deck.finaleCardNumber === null) return null;
+  return deck.cards.find((card) => card.cardNumber === deck.finaleCardNumber)?.questionId ?? null;
+}
+
 /** The wording the server gave for a refusal, or the fallback when it gave none. */
 export function cardDrawErrorMessage(err: unknown, fallback: string): string {
   const data = err && typeof err === "object" && "data" in err ? (err as { data: unknown }).data : null;

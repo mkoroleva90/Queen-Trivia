@@ -30,7 +30,7 @@ import { CardDrawDeckPanel } from "@/components/admin/CardDrawDeckPanel";
 import { CardDrawLobby } from "@/components/admin/CardDrawLobby";
 import { PredictionChoicesEditor } from "@/components/admin/PredictionChoicesEditor";
 import { CardDrawHostScreen } from "@/components/admin/CardDrawHostScreen";
-import { setCardDrawEnabled, useCardDrawAvailability } from "@/lib/cardDrawSetupApi";
+import { setCardDrawEnabled, useCardDrawAvailability, useCardDrawFinaleQuestionId } from "@/lib/cardDrawSetupApi";
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from "@/components/OpenTdbQuestionMixSelector";
 import {
   QuestionSpecialistEditors,
@@ -1326,6 +1326,7 @@ function SortableQuestionItem({
  onDelete,
  onAi,
  deleteDisabled,
+ isFinale,
 }: {
  q: Question;
  index: number;
@@ -1334,6 +1335,8 @@ function SortableQuestionItem({
  /** Opens the per-question AI tools (regenerate / enhance / fact-check). */
  onAi: (q: Question) => void;
  deleteDisabled: boolean;
+ /** This question is a Card Draw game's grand finale: it is never scored. */
+ isFinale: boolean;
 }) {
  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
   useSortable({ id: q.id });
@@ -1392,9 +1395,15 @@ return (
     {q.aiGenerated && (
      <Badge variant="outline" className="text-[10px] bg-purple-500/10 text-purple-400border-purple-500/30">{COPY.source.ai}</Badge>
     )}
-    <span className="text-xs text-accent font-semibold flex items-center gap-0.5">
-     <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
-    </span>
+    {isFinale ? (
+     <span className="text-xs text-accent font-semibold" data-testid="question-finale-no-points">
+      {COPY.cardDrawSetup.finaleNoPoints}
+     </span>
+    ) : (
+     <span className="text-xs text-accent font-semibold flex items-center gap-0.5">
+      <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
+     </span>
+    )}
     {q.questionType !== "matching" && q.questionType !== "prediction" && !isCardDrawPerformanceType(q.questionType) && (
         <span className="text-xs text-muted-foreground truncate max-w-[200px]">
          {COPY.gameEditor.answerPrefix}: <span className="text-secondary">{q.correctAnswer}</span>
@@ -1493,7 +1502,9 @@ useEffect(() => {
 }, [questions]);
 
 
-const totalPoints = localOrder.reduce((sum, q) => sum + q.points, 0);
+// A Card Draw game's grand finale is never scored, so it adds nothing to the total.
+const finaleQuestionId = useCardDrawFinaleQuestionId(game);
+const totalPoints = localOrder.reduce((sum, q) => sum + (q.id === finaleQuestionId ? 0 : q.points), 0);
 
 
 const invalidate = () => {
@@ -1738,6 +1749,7 @@ return (
            onDelete={handleDelete}
            onAi={(q) => setAiMenuQuestion(q)}
            deleteDisabled={deleteQuestion.isPending}
+           isFinale={q.id === finaleQuestionId}
           />
          ))}
       </div>
@@ -2506,6 +2518,8 @@ const { data: rawQuestions = [] } = useListGameQuestions(selectedGameId ?? 0, {
      enabled: selectedGameId !== null,
  },
 });
+// A Card Draw game's grand finale is never scored, so its row shows no points.
+const finaleQuestionId = useCardDrawFinaleQuestionId(games.find((g) => g.id === selectedGameId));
 
 
 const invalidate = () => {
@@ -2834,9 +2848,15 @@ return (
            <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="uppercase text-[10px]">{typeLabel}</Badge>
              <Badge variant="outline" className={`text-[10px]${src.cls}`}>{src.label}</Badge>
+            {q.id === finaleQuestionId ? (
+            <span className="text-xs text-accent font-semibold" data-testid="question-finale-no-points">
+            {COPY.cardDrawSetup.finaleNoPoints}
+            </span>
+            ) : (
             <span className="text-xs text-accent font-semibold flex items-center gap-0.5">
             <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
             </span>
+            )}
            </div>
            {q.questionType !== "matching" && q.questionType !== "prediction" && !isCardDrawPerformanceType(q.questionType) && (
             <p className="text-xs text-muted-foreground">
@@ -2997,6 +3017,8 @@ type LeaderboardEntry = {
     totalScore: number;
     correctCount: number;
     totalAnswered: number;
+    /** What correctCount is out of. In Card Draw a dare or story card counts only for the player who drew it. */
+    totalQuestions?: number;
 };
 
 
@@ -4920,6 +4942,7 @@ function NewResultsSection({ games, preferredGameId }: { games: Game[]; preferre
                 const win = p.rank === 1;
                 const [av, avtx] = AVATAR_COLORS[idx % AVATAR_COLORS.length];
                 const unanswered = totalQ - p.totalAnswered;
+                const playerTotalQ = p.totalQuestions ?? totalQ;
                 return (
                   <div key={p.userId} className={`flex items-center gap-3 px-2.5 py-2.5 rounded-[10px] ${win ? "bg-[#ff0080]/[.08]" : ""}`}>
                     <span className={`w-5 text-center font-mono text-[13px] font-extrabold ${win ? "text-[#ff5aa8]" : "text-[#66728a]"}`}>{p.rank}</span>
@@ -4929,8 +4952,8 @@ function NewResultsSection({ games, preferredGameId }: { games: Game[]; preferre
                     <div className="flex-1 min-w-0">
                       <div className={`truncate text-sm ${win ? "font-extrabold text-[#eef2f8]" : "font-bold text-[#dfe5f0]"}`}>{p.userName}</div>
                       <div className="text-xs font-semibold text-[#66728a]">
-                        {COPY.adminResults.correctOf(p.correctCount, totalQ || p.totalAnswered)}
-                        {totalQ > 0 ? COPY.adminResults.pctSuffix(Math.round((p.correctCount / totalQ) * 100)) : ""}
+                        {COPY.adminResults.correctOf(p.correctCount, playerTotalQ || p.totalAnswered)}
+                        {playerTotalQ > 0 ? COPY.adminResults.pctSuffix(Math.round((p.correctCount / playerTotalQ) * 100)) : ""}
                         {resultsData.game?.hostUserId && p.userId === resultsData.game.hostUserId && unanswered > 0
                           ? COPY.adminResults.unansweredSuffix(unanswered)
                           : ""}

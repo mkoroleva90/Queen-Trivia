@@ -661,6 +661,8 @@ describe("Card Draw — reveal, draw next and finish for a table of five", () =>
           [ottoline.name, 0, 5, 0, 3],
         ],
       );
+      // Every card was one everyone answered, so every player is counted over all three.
+      for (const row of res.body.participants) assert.equal(row.totalQuestions, 3);
     }
     const forPlayers = await asPlayer(caspian).get(`/api/games/${game.id}/participants`);
     assert.deepEqual(forPlayers.body.map((row: { totalScore: number }) => row.totalScore), [2, 2, 2, 1, 0]);
@@ -872,6 +874,7 @@ describe("Card Draw — ordinary games keep their results and their ending", () 
     assert.equal(results.status, 200);
     // All four questions count, and level scores keep their separate places.
     assert.equal(results.body.totalQuestions, 4);
+    assert.deepEqual(results.body.participants.map((row: { totalQuestions: number }) => row.totalQuestions), [4, 4]);
     assert.deepEqual(results.body.participants.map((row: { rank: number }) => row.rank), [1, 2]);
     assert.equal(results.body.participants[0].totalScore, results.body.participants[1].totalScore);
 

@@ -715,6 +715,8 @@ export const COPY = {
     finaleUnsetLabel: (n: number) => `Question ${n} is the grand finale. Tap to make it a regular card.`,
     /** Under the saved numbers and in the lobby. `label` is the number as printed, e.g. "18". */
     finaleCard:      (label: string) => `Grand finale: card ${label}`,
+    /** In a list of a game's questions, where the points of any other question are shown. */
+    finaleNoPoints:  'Grand finale · no points',
   },
 
   /**

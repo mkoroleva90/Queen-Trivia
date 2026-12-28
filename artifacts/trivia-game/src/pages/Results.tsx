@@ -40,6 +40,8 @@ type GameResultParticipant = {
   rank: number;
   correctCount: number;
   totalAnswered: number;
+  /** What correctCount is out of. In Card Draw a dare or story card counts only for the player who drew it. */
+  totalQuestions?: number;
   joinedAt: string;
 };
 
@@ -116,7 +118,8 @@ export default function Results() {
   const myScore    = me?.totalScore ?? 0;
   const myCorrect  = me?.correctCount ?? 0;
   const totalQ     = results?.totalQuestions ?? 0;
-  const accuracy   = totalQ > 0 ? Math.round((myCorrect / totalQ) * 100) : 0;
+  const myTotalQ   = me?.totalQuestions ?? totalQ;
+  const accuracy   = myTotalQ > 0 ? Math.round((myCorrect / myTotalQ) * 100) : 0;
   const sortedQuestions = useMemo(
     () => [...questions].sort((a, b) => a.orderIndex - b.orderIndex || a.id - b.id),
     [questions],
@@ -161,7 +164,7 @@ export default function Results() {
 
   const handleShare = async () => {
     const text = me
-      ? buildShareText({ score: myScore, rank: myRank, playerCount: results!.participants.length, topic: results!.game.topic, correct: myCorrect, questions: totalQ })
+      ? buildShareText({ score: myScore, rank: myRank, playerCount: results!.participants.length, topic: results!.game.topic, correct: myCorrect, questions: myTotalQ })
       : COPY.results.shareFallback(results?.game.topic ?? `${COPY.brand.queen} ${COPY.brand.trivia}`);
     // Native share sheet where the browser offers one (matches mobile);
     // otherwise copy to the clipboard.
@@ -250,7 +253,7 @@ export default function Results() {
               <div>
                 <p style={{ fontSize: 13, fontWeight: 800, letterSpacing: 0.5, color: "#ffe500", margin: 0 }}>#{myRank}</p>
                 <p style={{ fontSize: 20, fontWeight: 800, color: "#ffffff", marginTop: 2 }}>{me.userName}</p>
-                <p style={{ fontSize: 13, fontWeight: 500, color: "#a3aec2", marginTop: 2 }}>{COPY.results.correctOf(myCorrect, totalQ)}</p>
+                <p style={{ fontSize: 13, fontWeight: 500, color: "#a3aec2", marginTop: 2 }}>{COPY.results.correctOf(myCorrect, myTotalQ)}</p>
               </div>
               <p style={{ fontSize: 40, fontWeight: 900, color: "#ffe500", fontVariantNumeric: "tabular-nums", margin: 0 }}>{myScore}</p>
             </div>
