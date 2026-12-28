@@ -23,9 +23,19 @@ export function openCardDrawCard(gameId: number, cardNumber: number): Promise<Ca
   return post<CardDrawHostView>(`/api/games/${gameId}/card-draw/rounds`, { cardNumber });
 }
 
-/** Stop answers for the card in play. */
-export function lockCardDrawRound(gameId: number, roundId: number): Promise<CardDrawHostView> {
-  return post<CardDrawHostView>(`/api/games/${gameId}/card-draw/rounds/${roundId}/lock`);
+/**
+ * Stop answers for the card in play. `voidWithoutFeaturedAnswer` says the
+ * host agreed to void a prediction card its featured player has not answered.
+ */
+export function lockCardDrawRound(
+  gameId: number,
+  roundId: number,
+  voidWithoutFeaturedAnswer = false,
+): Promise<CardDrawHostView> {
+  return post<CardDrawHostView>(
+    `/api/games/${gameId}/card-draw/rounds/${roundId}/lock`,
+    voidWithoutFeaturedAnswer ? { voidWithoutFeaturedAnswer: true } : {},
+  );
 }
 
 /** Score the locked card and show every answer. Safe to send twice. */

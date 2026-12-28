@@ -15,6 +15,7 @@ import {
     isCardDrawAnswerCorrect,
     isPlayableCardDrawQuestion,
     rankCardDrawStandings,
+    scoreCardDrawPrediction,
 } from "./cardDraw.ts";
 import { RAW_SLURS } from "./slurList.ts";
 
@@ -260,5 +261,131 @@ describe("checkCardDrawDeck", () => {
             checkCardDrawDeck(deck([7, 101], [7, 102], [0, 103])),
             { reason: "invalid_card_number", cardNumbers: [0] },
         );
+    });
+});
+
+// ── Prediction cards ─────────────────────────────────────────────────────────
+
+const prediction = {
+    questionType: "prediction",
+    options: { choices: ["Amber", "Birch", "Cedar", "Dune"] },
+};
+// The featured player is 1; players 2 to 5 guess.
+const FEATURED = 1;
+const everyone = [1, 2, 3, 4, 5];
+const sent = (userId: number, answer: string, predictedAnswer: string | null = null) =>
+    ({ userId, answer, predictedAnswer });
+const score = (
+    submissions: Array<ReturnType<typeof sent>>,
+    playerIds: number[] = everyone,
+    featuredUserId: number | null = FEATURED,
+) => scoreCardDrawPrediction({
+    choices: prediction.options.choices,
+    featuredUserId,
+    playerIds,
+    submissions,
+});
+const winners = (outcome: ReturnType<typeof score>) => [...outcome.winners].sort((a, b) => a - b);
+
+describe("prediction cards", () => {
+    it("are playable with two or more different choices and need no answer key", () => {
+        assert.equal(isPlayableCardDrawQuestion(prediction), true);
+        assert.equal(isPlayableCardDrawQuestion({ questionType: "prediction", options: { choices: ["Amber"] } }), false);
+        assert.equal(isPlayableCardDrawQuestion({ questionType: "prediction", options: { choices: ["Amber", "Amber"] } }), false);
+        assert.equal(isPlayableCardDrawQuestion({ questionType: "prediction", options: null }), false);
+    });
+
+    it("accept exactly one of the choices as an answer", () => {
+        assert.deepEqual(checkCardDrawAnswer(prediction, "Cedar"), { ok: true, answer: "Cedar" });
+        assert.deepEqual(checkCardDrawAnswer(prediction, "Elm"), { ok: false, reason: "invalid" });
+        assert.deepEqual(checkCardDrawAnswer(prediction, ""), { ok: false, reason: "invalid" });
+    });
+
+    it("are never graded against a stored answer", async () => {
+        assert.equal(await isCardDrawAnswerCorrect({ ...prediction, correctAnswer: "" }, "Cedar"), false);
+        assert.equal(await isCardDrawAnswerCorrect({ ...prediction, correctAnswer: "Cedar" }, "Cedar"), false);
+    });
+
+    it("give the point to each guess of the featured answer and to a predicted top guess", () => {
+        // Featured picks Cedar and predicts Birch; the others guess Birch, Cedar, Birch, Cedar.
+        const outcome = score([
+            sent(1, "Cedar", "Birch"),
+            sent(2, "Birch"), sent(3, "Cedar"), sent(4, "Birch"), sent(5, "Cedar"),
+        ]);
+        assert.equal(outcome.voided, false);
+        assert.equal(outcome.featuredAnswer, "Cedar");
+        assert.equal(outcome.featuredPrediction, "Birch");
+        assert.deepEqual(outcome.tally, [
+            { choice: "Amber", count: 0 }, { choice: "Birch", count: 2 },
+            { choice: "Cedar", count: 2 }, { choice: "Dune", count: 0 },
+        ]);
+        // Birch and Cedar are level at the top: predicting either earns the point.
+        assert.deepEqual(outcome.topChoices, ["Birch", "Cedar"]);
+        assert.deepEqual(winners(outcome), [1, 3, 5]);
+    });
+
+    it("give the featured player nothing for a prediction that is not a top guess", () => {
+        const outcome = score([
+            sent(1, "Cedar", "Dune"),
+            sent(2, "Birch"), sent(3, "Cedar"), sent(4, "Birch"), sent(5, "Birch"),
+        ]);
+        assert.deepEqual(outcome.topChoices, ["Birch"]);
+        assert.deepEqual(winners(outcome), [3]);
+    });
+
+    it("leave the featured player's own picks out of the count", () => {
+        // Without the featured player's Cedar, Birch alone is on top.
+        const outcome = score([sent(1, "Cedar", "Cedar"), sent(2, "Birch"), sent(3, "Cedar"), sent(4, "Birch")]);
+        assert.deepEqual(outcome.tally.find((line) => line.choice === "Cedar"), { choice: "Cedar", count: 1 });
+        assert.deepEqual(outcome.topChoices, ["Birch"]);
+        assert.deepEqual(winners(outcome), [3]);
+    });
+
+    it("leave passes and missing players out of the count", () => {
+        const outcome = score([sent(1, "Cedar", "Amber"), sent(2, ""), sent(3, "Amber")]);
+        assert.deepEqual(outcome.tally.map((line) => line.count), [1, 0, 0, 0]);
+        assert.deepEqual(outcome.topChoices, ["Amber"]);
+        assert.deepEqual(winners(outcome), [1]);
+    });
+
+    it("give the featured player nothing when nobody guessed", () => {
+        const outcome = score([sent(1, "Cedar", "Birch"), sent(2, ""), sent(3, "")]);
+        assert.equal(outcome.voided, false);
+        assert.deepEqual(outcome.topChoices, []);
+        assert.deepEqual(outcome.tally.map((line) => line.count), [0, 0, 0, 0]);
+        assert.deepEqual(winners(outcome), []);
+    });
+
+    it("void the card when the featured player sent nothing, passed, or is not known", () => {
+        const guesses = [sent(2, "Cedar"), sent(3, "Birch"), sent(4, "Cedar"), sent(5, "Cedar")];
+        for (const outcome of [
+            score(guesses),
+            score([sent(1, "", null), ...guesses]),
+            score(guesses, everyone, null),
+        ]) {
+            assert.equal(outcome.voided, true);
+            assert.equal(outcome.featuredAnswer, null);
+            assert.equal(outcome.featuredPrediction, null);
+            assert.deepEqual(outcome.tally, []);
+            assert.deepEqual(outcome.topChoices, []);
+            assert.deepEqual(winners(outcome), []);
+        }
+    });
+
+    it("score only the players in the game at Reveal", () => {
+        // Player 5 guessed and then left: their guess neither scores nor counts.
+        const outcome = score(
+            [sent(1, "Cedar", "Cedar"), sent(2, "Birch"), sent(5, "Cedar")],
+            [1, 2],
+        );
+        assert.deepEqual(outcome.topChoices, ["Birch"]);
+        assert.deepEqual(winners(outcome), []);
+    });
+
+    it("ignore anything that is not one of the choices", () => {
+        const outcome = score([sent(1, "Cedar", "Elm"), sent(2, "Elm"), sent(3, "Cedar")]);
+        assert.equal(outcome.featuredPrediction, null);
+        assert.deepEqual(outcome.topChoices, ["Cedar"]);
+        assert.deepEqual(winners(outcome), [3]);
     });
 });

@@ -861,8 +861,10 @@ components:
         questionText: { type: string, minLength: 1 }
         questionType:
           type: string
-          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response]
-        correctAnswer: { type: string, minLength: 1 }
+          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction]
+        # Empty only for a prediction question, which has no correct answer.
+        # The server requires it for every other type.
+        correctAnswer: { type: string }
         options:
           type: ["object", "null"]
           additionalProperties: true
@@ -879,8 +881,10 @@ components:
         questionText: { type: string, minLength: 1 }
         questionType:
           type: string
-          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response]
-        correctAnswer: { type: string, minLength: 1 }
+          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction]
+        # Empty only for a prediction question, which has no correct answer.
+        # The server requires it for every other type.
+        correctAnswer: { type: string }
         options:
           type: ["object", "null"]
           additionalProperties: true
@@ -1015,7 +1019,7 @@ components:
         questionText: { type: string }
         questionType:
           type: string
-          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response]
+          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction]
         correctAnswer: { type: string }
         options:
           type: ["object", "null"]
@@ -1175,7 +1179,7 @@ components:
         questionText: { type: string }
         questionType:
           type: string
-          enum: [multiple_choice, write_in, ordering]
+          enum: [multiple_choice, write_in, ordering, prediction]
         options:
           type: ["object", "null"]
           additionalProperties: true
@@ -1187,10 +1191,19 @@ components:
       properties:
         points: { type: integer }
         totalScore: { type: integer }
+    CardDrawPlayerPrediction:
+      description: A prediction card as one player sees it. Whether they are the featured player or one of those guessing, and whose answer is being guessed.
+      type: object
+      required: [role, featuredName]
+      properties:
+        role:
+          type: string
+          enum: [featured, guesser]
+        featuredName: { type: ["string", "null"] }
     CardDrawPlayerRound:
       description: The active round as one player sees it. Their own submission only, and after the host reveals the card their own award and total; never the official answer or other players' answers.
       type: object
-      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer, result]
+      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer, predictedAnswer, prediction, result]
       properties:
         roundId: { type: integer }
         roundNumber: { type: integer }
@@ -1202,6 +1215,11 @@ components:
             - $ref: "#/components/schemas/CardDrawQuestion"
             - type: "null"
         submittedAnswer: { type: ["string", "null"] }
+        predictedAnswer: { type: ["string", "null"] }
+        prediction:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawPlayerPrediction"
+            - type: "null"
         result:
           oneOf:
             - $ref: "#/components/schemas/CardDrawPlayerResult"
@@ -1222,12 +1240,13 @@ components:
     CardDrawSubmissionAck:
       description: Confirms a submission was recorded. Carries no points, correctness or correct answer.
       type: object
-      required: [gameId, roundId, cardNumber, submittedAnswer, submittedAt]
+      required: [gameId, roundId, cardNumber, submittedAnswer, predictedAnswer, submittedAt]
       properties:
         gameId: { type: integer }
         roundId: { type: integer }
         cardNumber: { type: integer }
         submittedAnswer: { type: string }
+        predictedAnswer: { type: ["string", "null"] }
         submittedAt: { type: string }
     CardDrawHostCard:
       type: object
@@ -1248,11 +1267,12 @@ components:
     CardDrawHostResult:
       description: One player's line on the reveal board. An empty submittedAnswer means the player passed or sent nothing.
       type: object
-      required: [userId, userName, submittedAnswer, isCorrect, points]
+      required: [userId, userName, submittedAnswer, predictedAnswer, isCorrect, points]
       properties:
         userId: { type: integer }
         userName: { type: string }
         submittedAnswer: { type: ["string", "null"] }
+        predictedAnswer: { type: ["string", "null"] }
         isCorrect: { type: ["boolean", "null"] }
         points: { type: integer }
     CardDrawHostStanding:
@@ -1263,10 +1283,32 @@ components:
         userName: { type: string }
         totalPoints: { type: integer }
         rank: { type: integer }
+    CardDrawHostPrediction:
+      description: A prediction card on the host screen. Until the card is revealed it says only who is featured and whether their answer is in. What they picked, what they predicted and how the others guessed stay null until the round is revealed.
+      type: object
+      required: [featuredUserId, featuredName, featuredAnswered, voided, featuredAnswer, featuredPrediction, tally, topChoices]
+      properties:
+        featuredUserId: { type: ["integer", "null"] }
+        featuredName: { type: ["string", "null"] }
+        featuredAnswered: { type: boolean }
+        voided: { type: boolean }
+        featuredAnswer: { type: ["string", "null"] }
+        featuredPrediction: { type: ["string", "null"] }
+        tally:
+          type: ["array", "null"]
+          items:
+            type: object
+            required: [choice, count]
+            properties:
+              choice: { type: string }
+              count: { type: integer }
+        topChoices:
+          type: ["array", "null"]
+          items: { type: string }
     CardDrawHostRound:
       description: The active round as the host screen sees it. results stays null until the round is revealed. The answer key is never here; it is shown only in final results.
       type: object
-      required: [roundId, roundNumber, cardNumber, cardKind, question, openedAt, lockedAt, revealedAt, submissions, results]
+      required: [roundId, roundNumber, cardNumber, cardKind, question, openedAt, lockedAt, revealedAt, submissions, results, prediction]
       properties:
         roundId: { type: integer }
         roundNumber: { type: integer }
@@ -1288,6 +1330,10 @@ components:
           type: ["array", "null"]
           items:
             $ref: "#/components/schemas/CardDrawHostResult"
+        prediction:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawHostPrediction"
+            - type: "null"
     CardDrawHostView:
       description: The host screen's view of a Card Draw game. Standings change only when a round is revealed.
       type: object
@@ -1363,14 +1409,15 @@ components:
             $ref: "#/components/schemas/CardDrawDeckCard"
     CardDrawLobbyPlayer:
       type: object
-      required: [userId, name]
+      required: [participantId, userId, name]
       properties:
+        participantId: { type: integer }
         userId: { type: integer }
         name: { type: string }
     CardDrawLobby:
       description: The host's lobby for a Card Draw game. Who has joined, and nothing about answers.
       type: object
-      required: [gameId, topic, status, accessCode, cardNumbers, deckReady, launchAvailable, players]
+      required: [gameId, topic, status, accessCode, cardNumbers, deckReady, launchAvailable, needsFeaturedPlayer, featuredParticipantId, players]
       properties:
         gameId: { type: integer }
         topic: { type: string }
@@ -1384,6 +1431,8 @@ components:
           items: { type: integer }
         deckReady: { type: boolean }
         launchAvailable: { type: boolean }
+        needsFeaturedPlayer: { type: boolean }
+        featuredParticipantId: { type: ["integer", "null"] }
         players:
           type: array
           items:

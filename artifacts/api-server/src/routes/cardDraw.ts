@@ -27,6 +27,14 @@
  * written together, so a repeated Reveal finds the work done and changes
  * nothing.
  *
+ * A prediction card has no official answer. One player is featured, fixed
+ * when the card is opened. Everyone else guesses the featured player's own
+ * answer; the featured player sends their own answer and their prediction of
+ * the most popular guess together, as one submission. Nothing about either,
+ * and no count of guesses, leaves the server before Reveal. A card whose
+ * featured player gave no answer can only be locked to be voided, and then
+ * nobody scores.
+ *
  * Every write takes the same two row locks in the same order — the game row,
  * then the game's Card Draw state row (exclusive) — so the steps of a round
  * happen one at a time per game. An answer is either stored before the lock
@@ -63,6 +71,7 @@ import {
   CardDrawRoundParams,
   CardDrawOpenRoundBody,
   CardDrawSubmitBody,
+  CardDrawLockBody,
   CardDrawFinishBody,
   CardDrawFinishResultSchema,
   CardDrawHostViewSchema,
@@ -86,10 +95,13 @@ import { safeEmit } from "../lib/socket.ts";
 import {
   CARD_DRAW_PASS,
   CARD_DRAW_POINTS,
+  cardDrawPredictionChoices,
   checkCardDrawAnswer,
   isCardDrawAnswerCorrect,
+  isCardDrawPrediction,
   isPlayableCardDrawQuestion,
   rankCardDrawStandings,
+  scoreCardDrawPrediction,
 } from "../lib/cardDraw.ts";
 import { redactPlayerQuestion, safePlayerImageUrl } from "./questions.ts";
 
@@ -141,6 +153,9 @@ const REFUSED = {
   invalidAnswer: refuse(400, "invalid_answer", COPY.cardDraw.invalidAnswer),
   contentFiltered: refuse(422, "content_filtered", COPY.contentFilter.playerAnswer),
   notJoined: refuse(403, "not_joined", COPY.cardDraw.notJoined),
+  featuredPlayerRequired: refuse(409, "featured_player_required", COPY.cardDraw.featuredPlayerRequired),
+  featuredAnswerMissing: refuse(409, "featured_answer_missing", COPY.cardDraw.featuredAnswerMissing),
+  predictionNeedsBoth: refuse(400, "invalid_answer", COPY.cardDraw.predictionNeedsBoth),
 } as const;
 
 function sendRefusal(res: Response, refusal: Refusal): void {
@@ -269,8 +284,34 @@ function toReceipt(active: LoadedRound, submission: CardDrawSubmission): CardDra
     roundId: submission.roundId,
     cardNumber: active.card.cardNumber,
     submittedAnswer: submission.submittedAnswer,
+    predictedAnswer: submission.predictedAnswer,
     submittedAt: submission.submittedAt,
   }));
+}
+
+// ── Prediction cards ─────────────────────────────────────────────────────────
+
+/** The name of the player a prediction round is about, for the screens. */
+async function featuredNameOf(tx: Tx, round: LoadedRound["round"]): Promise<string | null> {
+  if (round.featuredUserId === null) return null;
+  const [user] = await tx
+    .select({ name: usersTable.name })
+    .from(usersTable)
+    .where(eq(usersTable.id, round.featuredUserId));
+  return user?.name ?? null;
+}
+
+/** Whether the featured player's own answer is in. A pass is not an answer. */
+async function featuredAnswerIsIn(tx: Tx, round: LoadedRound["round"]): Promise<boolean> {
+  if (round.featuredUserId === null) return false;
+  const [own] = await tx
+    .select({ submittedAnswer: cardDrawSubmissionsTable.submittedAnswer })
+    .from(cardDrawSubmissionsTable)
+    .where(and(
+      eq(cardDrawSubmissionsTable.roundId, round.id),
+      eq(cardDrawSubmissionsTable.userId, round.featuredUserId),
+    ));
+  return own !== undefined && own.submittedAnswer !== CARD_DRAW_PASS;
 }
 
 // ── Views ────────────────────────────────────────────────────────────────────
@@ -330,6 +371,7 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
           userId: cardDrawAwardsTable.userId,
           userName: usersTable.name,
           submittedAnswer: sql<string>`coalesce(${cardDrawSubmissionsTable.submittedAnswer}, ${CARD_DRAW_PASS})`,
+          predictedAnswer: cardDrawSubmissionsTable.predictedAnswer,
           isCorrect: cardDrawAwardsTable.isCorrect,
           points: cardDrawAwardsTable.points,
         })
@@ -358,6 +400,45 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
     .where(eq(gameParticipantsTable.gameId, gameId))
     .orderBy(asc(gameParticipantsTable.joinedAt), asc(gameParticipantsTable.id));
 
+  // A prediction card: who it is about and whether their answer is in. What
+  // they picked, what they predicted and how the others guessed are worked
+  // out only once the card is revealed, from the players scored at Reveal.
+  let prediction = null;
+  if (active?.question && isCardDrawPrediction(active.question)) {
+    const voided = active.round.voidedAt !== null;
+    let outcome = null;
+    if (results && !voided) {
+      const sent = await tx
+        .select({
+          userId: cardDrawSubmissionsTable.userId,
+          answer: cardDrawSubmissionsTable.submittedAnswer,
+          predictedAnswer: cardDrawSubmissionsTable.predictedAnswer,
+        })
+        .from(cardDrawSubmissionsTable)
+        .where(eq(cardDrawSubmissionsTable.roundId, active.round.id));
+      const scoredAtReveal = await tx
+        .select({ userId: cardDrawAwardsTable.userId })
+        .from(cardDrawAwardsTable)
+        .where(eq(cardDrawAwardsTable.roundId, active.round.id));
+      outcome = scoreCardDrawPrediction({
+        choices: cardDrawPredictionChoices(active.question),
+        featuredUserId: active.round.featuredUserId,
+        playerIds: scoredAtReveal.map((row) => row.userId),
+        submissions: sent,
+      });
+    }
+    prediction = {
+      featuredUserId: active.round.featuredUserId,
+      featuredName: await featuredNameOf(tx, active.round),
+      featuredAnswered: await featuredAnswerIsIn(tx, active.round),
+      voided,
+      featuredAnswer: outcome?.featuredAnswer ?? null,
+      featuredPrediction: outcome?.featuredPrediction ?? null,
+      tally: outcome?.tally ?? null,
+      topChoices: outcome?.topChoices ?? null,
+    };
+  }
+
   return CardDrawHostViewSchema.parse(toJsonSafe({
     gameId,
     revision: state?.revision ?? 0,
@@ -381,6 +462,7 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
           submissions,
           // Null until Reveal: nothing here says what anyone answered.
           results,
+          prediction,
         }
       : null,
     standings: rankCardDrawStandings(participants),
@@ -405,13 +487,24 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
 
   const [own] = active
     ? await tx
-        .select({ submittedAnswer: cardDrawSubmissionsTable.submittedAnswer })
+        .select({
+          submittedAnswer: cardDrawSubmissionsTable.submittedAnswer,
+          predictedAnswer: cardDrawSubmissionsTable.predictedAnswer,
+        })
         .from(cardDrawSubmissionsTable)
         .where(and(
           eq(cardDrawSubmissionsTable.roundId, active.round.id),
           eq(cardDrawSubmissionsTable.userId, userId),
         ))
     : [];
+
+  // A prediction card: this player's part in it, and whose answer is guessed.
+  const prediction = active?.question && isCardDrawPrediction(active.question)
+    ? {
+        role: active.round.featuredUserId === userId ? "featured" as const : "guesser" as const,
+        featuredName: await featuredNameOf(tx, active.round),
+      }
+    : null;
 
   // Only after Reveal, and only this player's own line and total.
   const [award] = active?.round.revealedAt
@@ -445,6 +538,8 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
           submittedAnswer: own
             ? own.submittedAnswer
             : active.round.lockedAt ? CARD_DRAW_PASS : null,
+          predictedAnswer: own?.predictedAnswer ?? null,
+          prediction,
           result: award ? { points: award.points, totalScore: award.totalScore } : null,
         }
       : null,
@@ -505,6 +600,23 @@ router.post("/games/:gameId/card-draw/rounds", requireAdmin, async (req, res): P
       return REFUSED.cardNotPlayable;
     }
 
+    // A prediction card is about the game's featured player as they are
+    // right now. The round keeps that, whatever the host picks later.
+    let featuredUserId: number | null = null;
+    if (isCardDrawPrediction(card.question)) {
+      const [featured] = locked.state.featuredParticipantId === null
+        ? []
+        : await tx
+            .select({ userId: gameParticipantsTable.userId })
+            .from(gameParticipantsTable)
+            .where(and(
+              eq(gameParticipantsTable.id, locked.state.featuredParticipantId),
+              eq(gameParticipantsTable.gameId, gameId),
+            ));
+      if (!featured) return REFUSED.featuredPlayerRequired;
+      featuredUserId = featured.userId;
+    }
+
     const [last] = await tx
       .select({ roundNumber: sql<number>`coalesce(max(${cardDrawRoundsTable.roundNumber}), 0)::int` })
       .from(cardDrawRoundsTable)
@@ -517,6 +629,7 @@ router.post("/games/:gameId/card-draw/rounds", requireAdmin, async (req, res): P
         cardId: card.id,
         roundNumber: (last?.roundNumber ?? 0) + 1,
         openedAt: sql`clock_timestamp()`,
+        featuredUserId,
       })
       .returning({ id: cardDrawRoundsTable.id });
 
@@ -594,6 +707,7 @@ router.post(
       if (state.phase !== "open") return REFUSED.answersLocked;
 
       let submittedAnswer: string = CARD_DRAW_PASS;
+      let predictedAnswer: string | null = null;
       if ("answer" in body.data) {
         if (!active.question) return REFUSED.invalidAnswer;
         const check = checkCardDrawAnswer(active.question, body.data.answer);
@@ -601,6 +715,19 @@ router.post(
           return check.reason === "content_filtered" ? REFUSED.contentFiltered : REFUSED.invalidAnswer;
         }
         submittedAnswer = check.answer;
+
+        // On a prediction card the featured player sends two choices as one
+        // submission. Nobody else sends a second choice, on any card.
+        const second = "predictedAnswer" in body.data ? body.data.predictedAnswer : undefined;
+        const featured = isCardDrawPrediction(active.question) && active.round.featuredUserId === userId;
+        if (featured) {
+          if (second === undefined) return REFUSED.predictionNeedsBoth;
+          const secondCheck = checkCardDrawAnswer(active.question, second);
+          if (!secondCheck.ok) return REFUSED.invalidAnswer;
+          predictedAnswer = secondCheck.answer;
+        } else if (second !== undefined) {
+          return REFUSED.invalidAnswer;
+        }
       }
 
       const [created] = await tx
@@ -610,6 +737,7 @@ router.post(
           roundId,
           userId,
           submittedAnswer,
+          predictedAnswer,
           submittedAt: sql`clock_timestamp()`,
         })
         .returning();
@@ -639,6 +767,11 @@ router.post(
       res.status(400).json({ error: params.error.message });
       return;
     }
+    const body = CardDrawLockBody.safeParse(req.body ?? {});
+    if (!body.success) {
+      res.status(400).json({ error: body.error.message });
+      return;
+    }
     const { gameId, roundId } = params.data;
     if (!await assertGameOwnership(req, res, gameId)) return;
 
@@ -653,6 +786,17 @@ router.post(
 
       const changed = state.phase === "open";
       if (changed) {
+        // A prediction card cannot be scored without the featured player's
+        // own answer. The host either keeps waiting or says to void it.
+        const active = await loadRound(tx, gameId, roundId);
+        if (
+          active?.question
+          && isCardDrawPrediction(active.question)
+          && body.data.voidWithoutFeaturedAnswer !== true
+          && !await featuredAnswerIsIn(tx, active.round)
+        ) {
+          return REFUSED.featuredAnswerMissing;
+        }
         await tx
           .update(cardDrawRoundsTable)
           .set({ lockedAt: sql`clock_timestamp()` })
@@ -720,23 +864,61 @@ router.post(
           .select({
             userId: cardDrawSubmissionsTable.userId,
             submittedAnswer: cardDrawSubmissionsTable.submittedAnswer,
+            predictedAnswer: cardDrawSubmissionsTable.predictedAnswer,
             submittedAt: cardDrawSubmissionsTable.submittedAt,
           })
           .from(cardDrawSubmissionsTable)
           .where(eq(cardDrawSubmissionsTable.roundId, roundId));
         const submissionByUser = new Map(submissions.map((row) => [row.userId, row]));
 
+        // A prediction card is scored from what was sent, with no answer key.
+        const prediction = isCardDrawPrediction(question)
+          ? scoreCardDrawPrediction({
+              choices: cardDrawPredictionChoices(question),
+              featuredUserId: active.round.featuredUserId,
+              playerIds: players.map((player) => player.userId),
+              submissions: submissions.map((row) => ({
+                userId: row.userId,
+                answer: row.submittedAnswer,
+                predictedAnswer: row.predictedAnswer,
+              })),
+            })
+          : null;
+        const voided = prediction?.voided === true;
+
         // A player who sent nothing passed. One point for a fully correct
         // response, nothing for anything else.
-        const scored = [];
+        const scored: Array<{
+          userId: number;
+          answer: string;
+          answeredAt: Date;
+          isCorrect: boolean | null;
+          points: number;
+        }> = [];
         for (const player of players) {
           const submission = submissionByUser.get(player.userId);
-          const answer = submission?.submittedAnswer ?? CARD_DRAW_PASS;
-          const isCorrect = await isCardDrawAnswerCorrect(question, answer);
+          const sent = submission?.submittedAnswer ?? CARD_DRAW_PASS;
+          const answeredAt = submission?.submittedAt ?? active.round.lockedAt!;
+          if (prediction) {
+            const earned = prediction.winners.has(player.userId);
+            // What the featured player is scored on is their prediction, so
+            // that is what their line in final results shows.
+            const featured = player.userId === active.round.featuredUserId;
+            scored.push({
+              userId: player.userId,
+              answer: featured && sent !== CARD_DRAW_PASS ? submission?.predictedAnswer ?? CARD_DRAW_PASS : sent,
+              answeredAt,
+              // On a voided card nobody was right or wrong.
+              isCorrect: voided ? null : earned,
+              points: earned ? CARD_DRAW_POINTS : 0,
+            });
+            continue;
+          }
+          const isCorrect = await isCardDrawAnswerCorrect(question, sent);
           scored.push({
             userId: player.userId,
-            answer,
-            answeredAt: submission?.submittedAt ?? active.round.lockedAt!,
+            answer: sent,
+            answeredAt,
             isCorrect,
             points: isCorrect ? CARD_DRAW_POINTS : 0,
           });
@@ -754,16 +936,19 @@ router.post(
 
           // The same outcome in the form final results, question stats, the
           // player's review and the CSV already read, so those keep working
-          // for a Card Draw game without a second way of counting.
-          await tx.insert(answersTable).values(scored.map((line) => ({
-            userId: line.userId,
-            gameId,
-            questionId: question.id,
-            userAnswer: line.answer,
-            isCorrect: line.isCorrect,
-            pointsEarned: line.points,
-            answeredAt: line.answeredAt,
-          })));
+          // for a Card Draw game without a second way of counting. A voided
+          // card is left out: it was never a question anyone could get right.
+          if (!voided) {
+            await tx.insert(answersTable).values(scored.map((line) => ({
+              userId: line.userId,
+              gameId,
+              questionId: question.id,
+              userAnswer: line.answer,
+              isCorrect: line.isCorrect === true,
+              pointsEarned: line.points,
+              answeredAt: line.answeredAt,
+            })));
+          }
 
           const winners = scored.filter((line) => line.points > 0).map((line) => line.userId);
           if (winners.length > 0) {
@@ -779,7 +964,9 @@ router.post(
 
         await tx
           .update(cardDrawRoundsTable)
-          .set({ revealedAt: sql`clock_timestamp()` })
+          .set(voided
+            ? { revealedAt: sql`clock_timestamp()`, voidedAt: sql`clock_timestamp()` }
+            : { revealedAt: sql`clock_timestamp()` })
           .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
         await saveState(tx, gameId, { phase: "revealed" });
       }

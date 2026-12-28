@@ -25,9 +25,23 @@ import {
   logFlaggedContent,
 } from "../lib/contentFilter.ts";
 import { COPY } from "@workspace/copy";
+import { CARD_DRAW_PREDICTION_TYPE, isPlayableCardDrawQuestion } from "../lib/cardDraw.ts";
 
 
 const router: IRouter = Router();
+
+/**
+ * A prediction question has choices to pick from and no correct answer, and
+ * can only be played as a Card Draw card. Returns why it cannot be saved, or
+ * null when it can.
+ */
+function validatePredictionQuestion(playMode: string, options: unknown): string | null {
+    if (playMode !== "card_draw") return COPY.cardDraw.predictionNeedsCardDraw;
+    if (!isPlayableCardDrawQuestion({ questionType: CARD_DRAW_PREDICTION_TYPE, options })) {
+        return COPY.cardDraw.predictionNeedsChoices;
+    }
+    return null;
+}
 
 
 async function syncQuestionCount(gameId: number): Promise<void> {
@@ -417,6 +431,16 @@ if (!game) {
 
 if (!await assertGameOwnership(req, res, params.data.gameId)) return;
 
+ const isPrediction = parsed.data.questionType === CARD_DRAW_PREDICTION_TYPE;
+ const answerError = isPrediction
+     ? validatePredictionQuestion(game.playMode, parsed.data.options)
+     // Every other type is graded against its correct answer.
+     : parsed.data.correctAnswer.length < 1 ? COPY.cardDraw.correctAnswerRequired : null;
+ if (answerError) {
+     res.status(400).json({ error: answerError });
+     return;
+ }
+
  const specialistError = validateSpecialistQuestion(
      parsed.data.questionType,
      parsed.data.correctAnswer,
@@ -448,7 +472,8 @@ const [question] = await db
      gameId: game.id,
      questionText: parsed.data.questionText,
      questionType: parsed.data.questionType,
-     correctAnswer: parsed.data.correctAnswer,
+     // A prediction question never stores an answer, whatever was sent.
+     correctAnswer: isPrediction ? "" : parsed.data.correctAnswer,
      options: parsed.data.options ?? null,
      imageUrl: parsed.data.imageUrl ?? null,
      points: parsed.data.points,
@@ -499,8 +524,36 @@ router.patch("/questions/:questionId", requireAdmin, async (req, res): Promise<v
      return;
  }
 
+  const nextType = parsed.data.questionType ?? existing.questionType;
+  const isPrediction = nextType === CARD_DRAW_PREDICTION_TYPE;
+  let answerError: string | null = null;
+  if (isPrediction) {
+      const [game] = await db
+          .select({ playMode: gamesTable.playMode })
+          .from(gamesTable)
+          .where(eq(gamesTable.id, existing.gameId))
+          .limit(1);
+      answerError = validatePredictionQuestion(
+          game?.playMode ?? "self_paced",
+          parsed.data.options !== undefined ? parsed.data.options : existing.options,
+      );
+  } else if (
+      // Every other type is graded against its correct answer: an empty one
+      // is never accepted, and a prediction question turned into another type
+      // has to be given one.
+      parsed.data.correctAnswer !== undefined
+          ? parsed.data.correctAnswer.length < 1
+          : existing.questionType === CARD_DRAW_PREDICTION_TYPE
+  ) {
+      answerError = COPY.cardDraw.correctAnswerRequired;
+  }
+  if (answerError) {
+      res.status(400).json({ error: answerError });
+      return;
+  }
+
   const specialistError = validateSpecialistQuestion(
-      parsed.data.questionType ?? existing.questionType,
+      nextType,
       parsed.data.correctAnswer ?? existing.correctAnswer,
       parsed.data.options !== undefined ? parsed.data.options : existing.options,
   );
@@ -525,7 +578,8 @@ router.patch("/questions/:questionId", requireAdmin, async (req, res): Promise<v
 
  const [question] = await db
      .update(questionsTable)
-     .set(parsed.data)
+     // A prediction question never stores an answer, whatever was sent.
+     .set(isPrediction ? { ...parsed.data, correctAnswer: "" } : parsed.data)
      .where(eq(questionsTable.id, params.data.questionId))
      .returning();
 

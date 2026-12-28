@@ -20,5 +20,8 @@ export interface CardDrawLobby {
   cardNumbers: number[];
   deckReady: boolean;
   launchAvailable: boolean;
+  needsFeaturedPlayer: boolean;
+  /** @nullable */
+  featuredParticipantId: number | null;
   players: CardDrawLobbyPlayer[];
 }

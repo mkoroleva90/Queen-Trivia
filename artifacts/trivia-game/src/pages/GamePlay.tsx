@@ -1416,6 +1416,8 @@ export default function GamePlay() {
     const q = { ...round.question, id: round.roundId, gameId } as unknown as Question;
     switch (round.question.questionType) {
       case "multiple_choice":
+      // A prediction card's guess is one of its choices, picked the same way.
+      case "prediction":
         return <MultipleChoiceQuestion key={round.roundId} question={q} disabled={disabled} onSubmit={onAnswer} feedbackResult={null} />;
       case "ordering":
         return <OrderingQuestion key={round.roundId} question={q} disabled={disabled} onSubmit={onAnswer} feedbackResult={null} />;

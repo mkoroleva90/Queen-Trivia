@@ -15,9 +15,10 @@ import { sql } from "drizzle-orm";
 import { gamesTable } from "./games";
 import { questionsTable } from "./questions";
 import { usersTable } from "./users";
+import { gameParticipantsTable } from "./gameParticipants";
 
 /**
- * Card Draw storage (migration 0015).
+ * Card Draw storage (migrations 0015 and 0016).
  *
  * A game opts in with games.play_mode = 'card_draw'. Everything below is
  * unused by self-paced games, including Host & play.
@@ -112,6 +113,10 @@ export const cardDrawRoundsTable = pgTable(
     lockedAt: timestamp("locked_at", { withTimezone: true }),
     revealedAt: timestamp("revealed_at", { withTimezone: true }),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    // Prediction cards only. Who the card is about, fixed when it is opened.
+    featuredUserId: integer("featured_user_id"),
+    // Set at Reveal when the featured player gave no answer: nobody scores.
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
   },
   (t) => [
     foreignKey({
@@ -119,6 +124,11 @@ export const cardDrawRoundsTable = pgTable(
       columns: [t.gameId, t.cardId],
       foreignColumns: [cardDrawCardsTable.gameId, cardDrawCardsTable.id],
     }),
+    foreignKey({
+      name: "card_draw_rounds_featured_user_fk",
+      columns: [t.featuredUserId],
+      foreignColumns: [usersTable.id],
+    }).onDelete("set null"),
     unique().on(t.gameId, t.cardId),
     unique().on(t.gameId, t.roundNumber),
     unique().on(t.gameId, t.id),
@@ -130,6 +140,10 @@ export const cardDrawRoundsTable = pgTable(
     check(
       "card_draw_rounds_close_after_reveal_check",
       sql`${t.closedAt} IS NULL OR ${t.revealedAt} IS NOT NULL`,
+    ),
+    check(
+      "card_draw_rounds_void_after_reveal_check",
+      sql`${t.voidedAt} IS NULL OR ${t.revealedAt} IS NOT NULL`,
     ),
     uniqueIndex("card_draw_rounds_one_active_per_game")
       .on(t.gameId)
@@ -155,6 +169,10 @@ export const cardDrawGamesTable = pgTable(
     revision: integer("revision").notNull().default(0),
     // Set at launch. From then on the deck in card_draw_cards is fixed.
     deckFrozenAt: timestamp("deck_frozen_at", { withTimezone: true }),
+    // The player prediction cards are about, chosen by the host from those
+    // who joined. Emptied when that player leaves the game. The row can
+    // exist before launch to hold this choice; the deck is still not frozen.
+    featuredParticipantId: integer("featured_participant_id"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -165,6 +183,11 @@ export const cardDrawGamesTable = pgTable(
       columns: [t.gameId, t.activeRoundId],
       foreignColumns: [cardDrawRoundsTable.gameId, cardDrawRoundsTable.id],
     }),
+    foreignKey({
+      name: "card_draw_games_featured_participant_fk",
+      columns: [t.featuredParticipantId],
+      foreignColumns: [gameParticipantsTable.id],
+    }).onDelete("set null"),
     check(
       "card_draw_games_phase_check",
       sql`${t.phase} IN ('waiting_for_draw', 'open', 'locked', 'revealed')`,
@@ -190,6 +213,9 @@ export const cardDrawSubmissionsTable = pgTable(
       .notNull()
       .references(() => usersTable.id, { onDelete: "cascade" }),
     submittedAnswer: text("submitted_answer").notNull(),
+    // Prediction cards only, and only from the featured player: their guess
+    // at the most popular answer among the others.
+    predictedAnswer: text("predicted_answer"),
     submittedAt: timestamp("submitted_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

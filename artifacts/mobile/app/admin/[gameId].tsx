@@ -48,6 +48,7 @@ import { API_BASE_URL } from '@/lib/apiBase';
 import { COPY } from '@workspace/copy';
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from '@/components/admin/OpenTdbQuestionMixSelector';
 import { CardDrawDeckPanel } from '@/components/admin/CardDrawDeckPanel';
+import { PredictionChoicesEditor } from '@/components/admin/PredictionChoicesEditor';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -56,7 +57,8 @@ type QType =
   | 'write_in' | 'short_response'
   | 'ordering' | 'slider'
   | 'image_recognition' | 'image_hotspot'
-  | 'matching';
+  | 'matching'
+  | 'prediction';
 
 type QForm = {
   questionText: string;
@@ -89,6 +91,8 @@ const DEFAULT_POINTS: Record<QType, number> = {
   multiple_choice: 10, multi_select: 10, true_false: 5,
   write_in: 15, short_response: 10, ordering: 15, slider: 10,
   image_recognition: 15, image_hotspot: 15, matching: 20,
+  // Card Draw scores every card one point.
+  prediction: 1,
 };
 
 const TYPE_LABELS: Record<QType, string> = COPY.questionType;
@@ -98,12 +102,14 @@ const TYPE_ICONS: Record<QType, string> = {
   true_false: 'toggle', write_in: 'pencil', short_response: 'chatbubble',
   ordering: 'list', slider: 'options', image_recognition: 'image',
   image_hotspot: 'locate', matching: 'git-compare-outline',
+  prediction: 'sparkles',
 };
 
 const ALL_TYPES: QType[] = [
   'multiple_choice', 'multi_select', 'true_false',
   'write_in', 'short_response', 'ordering', 'slider',
   'image_recognition', 'image_hotspot', 'matching',
+  'prediction',
 ];
 
 function specialistFieldsForType(type: QType): Partial<QForm> {
@@ -180,9 +186,9 @@ function formFromQuestion(q: Question): QForm {
     questionType: type,
     points: String(q.points),
     choices: opts?.choices?.length
-      ? (type === 'multi_select' ? [...opts.choices] : [...opts.choices, '', ''])
+      ? (type === 'multi_select' || type === 'prediction' ? [...opts.choices] : [...opts.choices, '', ''])
       : ['', '', '', ''],
-    correctAnswer: type === 'matching' || type === 'multi_select' || type === 'image_hotspot' || type === 'short_response' ? '' : ca,
+    correctAnswer: type === 'matching' || type === 'multi_select' || type === 'image_hotspot' || type === 'short_response' || type === 'prediction' ? '' : ca,
     correctChoices: type === 'multi_select' ? ca.split('|').filter(Boolean) : [],
     tfAnswer: ca === 'false' ? 'false' : 'true',
     alternateAnswers: type === 'short_response' ? '' : (opts?.alternateAnswers?.join(', ') ?? ''),
@@ -228,6 +234,11 @@ function buildPayload(form: QForm, orderIndex: number) {
       const choices = form.choices.map((c) => c.trim()).filter(Boolean);
       const correct = form.correctChoices.filter((c) => choices.includes(c));
       return { ...base, options: { choices }, correctAnswer: correct.join('|') };
+    }
+    // A prediction question has choices and no correct answer.
+    case 'prediction': {
+      const choices = form.choices.map((c) => c.trim()).filter(Boolean);
+      return { ...base, options: { choices }, correctAnswer: '' };
     }
     case 'true_false':
       return { ...base, options: null, correctAnswer: form.tfAnswer };
@@ -322,6 +333,12 @@ function validateForm(form: QForm): string | null {
       if (choices.length < 2) return COPY.questionEditor.validation.addTwoChoices;
       if (!form.correctAnswer) return COPY.questionEditor.validation.selectCorrectAnswer;
       if (!choices.includes(form.correctAnswer)) return COPY.questionEditor.validation.answerMustBeChoice;
+      break;
+    }
+    case 'prediction': {
+      const choices = form.choices.map((c) => c.trim()).filter(Boolean);
+      if (choices.length < 2) return COPY.questionEditor.specialist.prediction.minError;
+      if (new Set(choices).size !== choices.length) return COPY.questionEditor.specialist.prediction.uniqueError;
       break;
     }
     case 'multi_select': {
@@ -491,6 +508,7 @@ function QuestionFormModal({
   gameId,
   gameTopic,
   isEditing = false,
+  allowPrediction = false,
 }: {
   visible: boolean;
   initial: QForm;
@@ -502,6 +520,8 @@ function QuestionFormModal({
   gameTopic?: string;
   /** True when editing an existing question (submit reads "Save changes"). */
   isEditing?: boolean;
+  /** Offer the Prediction type: only a Card Draw game can play one. */
+  allowPrediction?: boolean;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -591,7 +611,10 @@ function QuestionFormModal({
           {/* Type selector */}
           <Text style={[s.fieldLabel, { color: colors.mutedForeground }]}>{COPY.questionEditor.typeLabel}</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.typeScroll}>
-            {ALL_TYPES.map((t) => (
+            {ALL_TYPES
+              // A question that already is a prediction keeps its type on show.
+              .filter((t) => t !== 'prediction' || allowPrediction || form.questionType === 'prediction')
+              .map((t) => (
               <Pressable
                 key={t}
                 onPress={() => handleTypeChange(t)}
@@ -615,8 +638,8 @@ function QuestionFormModal({
             ))}
           </ScrollView>
 
-          {/* AI Fill button */}
-          <Pressable
+          {/* AI Fill button. A prediction question is about the people at the table: nothing to generate. */}
+          {form.questionType !== 'prediction' && <Pressable
             onPress={handleFillWithAI}
             disabled={aiLoading || pending}
             style={[s.aiFillBtn, { borderColor: '#a855f7' + '44', backgroundColor: '#a855f7' + '12' }]}
@@ -629,7 +652,7 @@ function QuestionFormModal({
             <Text style={[s.aiFillText, { color: '#a855f7' }]}>
               {aiLoading ? COPY.questionEditor.generating : gameTopic ? COPY.questionEditor.fillWithAiTopic(gameTopic) : COPY.questionEditor.fillWithAi}
             </Text>
-          </Pressable>
+          </Pressable>}
 
           {/* Free-tier upgrade banner */}
           {!!upgradeLimitMsg && (
@@ -749,6 +772,11 @@ function QuestionFormModal({
                  </Text>
                </Pressable>
             </>
+          )}
+
+          {/* Prediction (Card Draw): choices only, no correct answer */}
+          {form.questionType === 'prediction' && (
+            <PredictionChoicesEditor choices={form.choices} onChange={(choices) => set('choices', choices)} />
           )}
 
           {/* True / False */}
@@ -2362,6 +2390,7 @@ export default function GameDetailScreen() {
         pending={createQuestion.isPending || updateQuestion.isPending}
         title={editingQuestion ? COPY.questionEditor.editTitle : COPY.questionEditor.newTitle}
         isEditing={!!editingQuestion}
+        allowPrediction={game?.playMode === 'card_draw'}
         gameId={gameId}
         gameTopic={game?.topic}
       />

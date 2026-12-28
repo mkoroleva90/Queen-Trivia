@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CardDrawCardKind } from './cardDrawCardKind';
+import type { CardDrawPlayerPrediction } from './cardDrawPlayerPrediction';
 import type { CardDrawPlayerResult } from './cardDrawPlayerResult';
 import type { CardDrawQuestion } from './cardDrawQuestion';
 
@@ -20,5 +21,8 @@ export interface CardDrawPlayerRound {
   question: CardDrawQuestion | null;
   /** @nullable */
   submittedAnswer: string | null;
+  /** @nullable */
+  predictedAnswer: string | null;
+  prediction: CardDrawPlayerPrediction | null;
   result: CardDrawPlayerResult | null;
 }

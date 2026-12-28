@@ -4,10 +4,17 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, Hourglass, Loader2, Lock, WifiOff, X } from "lucide-react";
 import { COPY } from "@workspace/copy";
 import { getListGamesQueryKey, type CardDrawHostView, type Game } from "@workspace/api-client-react";
-import { cardDrawGridColumns, cardDrawHostErrorMessage, cardDrawHostScreen, describeCardDrawAnswer } from "@workspace/card-draw-sync";
+import {
+  cardDrawGridColumns,
+  cardDrawHostErrorMessage,
+  cardDrawHostPrediction,
+  cardDrawHostScreen,
+  describeCardDrawAnswer,
+} from "@workspace/card-draw-sync";
 import { formatCardNumber } from "@workspace/card-draw-setup";
 import { useCardDrawHostSync } from "@/hooks/useCardDrawSync";
 import { getSafeImageUrl } from "@/pages/GamePlay";
+import { CardDrawPredictionSummary } from "@/components/admin/CardDrawPredictionSummary";
 import {
   drawNextCardDrawCard,
   finishCardDrawGame,
@@ -35,6 +42,9 @@ const PRIMARY_BTN =
  * Everything shown comes from the server's round, so a reload lands on the
  * same card and the same totals. It never shows what a player sent before
  * the reveal, and never the official answer.
+ * A prediction card names its featured player, asks before locking without
+ * their answer (keep waiting, or void the card), and once revealed shows
+ * their answer, their prediction and how the others guessed.
  * The mobile twin is artifacts/mobile/components/admin/CardDrawHostScreen.tsx.
  */
 export function CardDrawHostScreen({ game, onFinished }: Props) {
@@ -56,7 +66,10 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
   // One action at a time: a second tap does nothing until the first is answered.
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<"lock" | "finish" | null>(null);
+  const [confirm, setConfirm] = useState<"lock" | "void" | "finish" | null>(null);
+  // Set only while the card in play is a prediction card.
+  const prediction = cardDrawHostPrediction(snapshot);
+  const featuredName = prediction?.featuredName ?? COPY.cardDrawHost.featuredFallback;
   // Only say "reconnecting" once there has been a connection to lose.
   const wasConnected = useRef(false);
   if (connected) wasConnected.current = true;
@@ -94,10 +107,39 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
       .finally(() => setBusy(false));
   };
 
-  const lock = () => {
+  const lock = (voidCard = false) => {
     if (roundId === null) return;
-    act(() => lockCardDrawRound(game.id, roundId));
+    act(() => lockCardDrawRound(game.id, roundId, voidCard));
   };
+
+  // What the question on screen asks, and what agreeing to it does.
+  const asking = confirm === "void"
+    ? {
+        title: COPY.cardDrawHost.voidWarnTitle(featuredName),
+        body: COPY.cardDrawHost.voidWarnBody,
+        cancel: COPY.cardDrawHost.lockCancelBtn,
+        agree: COPY.cardDrawHost.voidConfirmBtn,
+        run: () => lock(true),
+      }
+    : confirm === "lock"
+      ? {
+          title: COPY.cardDrawHost.lockWarnTitle(screen.missingCount),
+          body: COPY.cardDrawHost.lockWarnBody,
+          cancel: COPY.cardDrawHost.lockCancelBtn,
+          agree: COPY.cardDrawHost.lockConfirmBtn,
+          run: () => lock(),
+        }
+      : confirm === "finish"
+        ? {
+            title: COPY.cardDrawHost.finishTitle,
+            body: screen.unplayedCards > 0
+              ? COPY.cardDrawHost.finishEarlyBody(screen.unplayedCards)
+              : COPY.cardDrawHost.finishBody,
+            cancel: COPY.cardDrawHost.finishCancelBtn,
+            agree: COPY.cardDrawHost.finishConfirmBtn,
+            run: finish,
+          }
+        : null;
 
   const cardLabel = screen.cardNumber === null ? "" : formatCardNumber(screen.cardNumber);
   const canFinish = screen.stage === "draw" || screen.stage === "revealed";
@@ -115,6 +157,11 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
         <h2 className="break-words text-3xl font-extrabold leading-tight text-[#eef2f8] sm:text-4xl">
           {round.question.questionText}
         </h2>
+      )}
+      {prediction && screen.stage !== "revealed" && (
+        <p className="text-lg font-semibold text-[#ffe500]" data-testid="card-draw-prediction-about">
+          {COPY.cardDrawHost.predictionAbout(featuredName)}
+        </p>
       )}
       {imageUrl && (
         <div className="overflow-hidden rounded-xl border border-[#1b2740] bg-[#0a1019]">
@@ -148,7 +195,14 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
               {player.answered
                 ? <Check className="h-5 w-5 shrink-0 text-[#35d07f]" />
                 : <Hourglass className="h-5 w-5 shrink-0 text-[#66728a]" />}
-              <span className="min-w-0 flex-1 truncate text-lg font-semibold text-[#eef2f8]">{player.userName}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-lg font-semibold text-[#eef2f8]">{player.userName}</span>
+                {prediction?.featuredUserId === player.userId && (
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-[#ffe500]">
+                    {COPY.cardDrawHost.featuredTag}
+                  </span>
+                )}
+              </span>
               <span className={`shrink-0 text-xs font-bold uppercase tracking-wider ${player.answered ? "text-[#35d07f]" : "text-[#66728a]"}`}>
                 {player.answered
                   ? COPY.cardDrawHost.answeredTag
@@ -252,7 +306,12 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => (screen.missingCount > 0 ? setConfirm("lock") : lock())}
+                onClick={() => (
+                  // A prediction card cannot be scored without its featured player's answer.
+                  prediction?.lockNeedsVoid ? setConfirm("void")
+                    : screen.missingCount > 0 ? setConfirm("lock")
+                      : lock()
+                )}
                 className={PRIMARY_BTN}
               >
                 {COPY.cardDrawHost.lockBtn}
@@ -277,6 +336,7 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           {prompt}
           <div className="space-y-4">
+            {prediction && <CardDrawPredictionSummary prediction={prediction} />}
             <div className={`${PANEL} p-5 space-y-3`}>
               <p className="text-xs font-bold uppercase tracking-[.2em] text-[#66728a]">{COPY.cardDrawHost.boardTitle}</p>
               <div className="overflow-x-auto">
@@ -293,14 +353,23 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
                   <tbody>
                     {(screen.board ?? []).map((row) => {
                       const shown = describeCardDrawAnswer(row.answer, round?.question?.questionType);
+                      // The featured player's line shows both of their choices.
+                      const both = prediction?.outcome?.kind === "scored"
+                        && prediction.featuredUserId === row.userId
+                        && prediction.outcome.featuredPrediction !== null
+                        ? COPY.cardDrawHost.predictionFeaturedAnswer(
+                            prediction.outcome.featuredAnswer,
+                            prediction.outcome.featuredPrediction,
+                          )
+                        : null;
                       return (
                         <tr key={row.userId} className="border-t border-[#1b2740] align-top text-[#eef2f8]">
                           <td className="py-3 pr-3 text-xl font-black tabular-nums text-[#9aa6bc]">{row.rank}</td>
                           <td className="py-3 pr-3 text-lg font-bold">{row.userName}</td>
                           <td className={`py-3 pr-3 text-base ${shown.kind === "none" ? "text-[#66728a]" : ""}`}>
-                            {shown.kind === "list"
+                            {both ?? (shown.kind === "list"
                               ? shown.items.join(" → ")
-                              : shown.kind === "text" ? shown.text : COPY.cardDrawHost.noAnswer}
+                              : shown.kind === "text" ? shown.text : COPY.cardDrawHost.noAnswer)}
                           </td>
                           <td className={`py-3 pr-3 text-right text-xl font-black tabular-nums ${row.points > 0 ? "text-[#35d07f]" : "text-[#66728a]"}`}>
                             {COPY.cardDrawHost.pointChange(row.points)}
@@ -312,7 +381,7 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
                   </tbody>
                 </table>
               </div>
-              <p className="text-xs text-[#66728a]">{COPY.cardDrawHost.keyNote}</p>
+              {!prediction && <p className="text-xs text-[#66728a]">{COPY.cardDrawHost.keyNote}</p>}
             </div>
             <button
               type="button"
@@ -329,34 +398,28 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
   }
 
   // Drawn on the page itself, so it covers the whole screen whatever holds this one.
-  const dialog = confirm && createPortal(
+  const dialog = asking && createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060d17]/90 p-4 backdrop-blur-sm">
       <div role="alertdialog" aria-modal="true" aria-labelledby="card-draw-confirm-title" className="w-full max-w-md space-y-4 rounded-2xl border border-[#1b2740] bg-[#0f1724] p-6">
         <p id="card-draw-confirm-title" className="text-xl font-extrabold text-[#eef2f8]">
-          {confirm === "lock" ? COPY.cardDrawHost.lockWarnTitle(screen.missingCount) : COPY.cardDrawHost.finishTitle}
+          {asking.title}
         </p>
-        <p className="text-base leading-relaxed text-[#9aa6bc]">
-          {confirm === "lock"
-            ? COPY.cardDrawHost.lockWarnBody
-            : screen.unplayedCards > 0
-              ? COPY.cardDrawHost.finishEarlyBody(screen.unplayedCards)
-              : COPY.cardDrawHost.finishBody}
-        </p>
+        <p className="text-base leading-relaxed text-[#9aa6bc]">{asking.body}</p>
         <div className="flex gap-3">
           <button
             type="button"
             onClick={() => setConfirm(null)}
             className="flex-1 rounded-xl border border-[#1b2740] py-3 text-base font-semibold text-[#9aa6bc] transition hover:brightness-110"
           >
-            {confirm === "lock" ? COPY.cardDrawHost.lockCancelBtn : COPY.cardDrawHost.finishCancelBtn}
+            {asking.cancel}
           </button>
           <button
             type="button"
             disabled={busy}
-            onClick={confirm === "lock" ? lock : finish}
+            onClick={asking.run}
             className="flex-1 rounded-xl bg-[#ff0080] py-3 text-base font-bold text-white transition hover:brightness-110 disabled:opacity-50"
           >
-            {confirm === "lock" ? COPY.cardDrawHost.lockConfirmBtn : COPY.cardDrawHost.finishConfirmBtn}
+            {asking.agree}
           </button>
         </div>
       </div>

@@ -254,14 +254,28 @@ export function createCardDrawSync<S extends CardDrawSnapshot>(
 /** The part of a player's snapshot that decides whether they may answer. */
 export type CardDrawAnswerableSnapshot = {
   phase: string;
-  round: { roundId: number; submittedAnswer: string | null } | null;
+  round: { roundId: number; submittedAnswer: string | null; predictedAnswer?: string | null } | null;
 };
 
-/** What a player may send: an answer, or a pass. */
-export type CardDrawSubmission = { answer: string } | { pass: true };
+/**
+ * What a player may send: an answer, or a pass. On a prediction card the
+ * featured player sends their own answer and their prediction together.
+ */
+export type CardDrawSubmission = { answer: string; predictedAnswer?: string } | { pass: true };
 
-/** What this device knows was recorded for a card. An empty answer is a pass. */
-export type CardDrawRecorded = { roundId: number; submittedAnswer: string };
+/**
+ * What this device knows was recorded for a card. An empty answer is a pass.
+ * `predictedAnswer` is there only for the featured player's second choice on
+ * a prediction card.
+ */
+export type CardDrawRecorded = { roundId: number; submittedAnswer: string; predictedAnswer?: string };
+
+/** A recorded answer, with the second choice only when there is one. */
+function cardDrawRecorded(roundId: number, submittedAnswer: string, predictedAnswer: unknown): CardDrawRecorded {
+  return typeof predictedAnswer === "string"
+    ? { roundId, submittedAnswer, predictedAnswer }
+    : { roundId, submittedAnswer };
+}
 
 export type CardDrawSubmitRefusal = "no_round" | "not_open";
 
@@ -314,9 +328,22 @@ export function cardDrawRecordedFromApiError(error: unknown): CardDrawRecorded |
   if (status !== 409 || typeof data !== "object" || data === null) return null;
   const { code, receipt } = data as { code?: unknown; receipt?: unknown };
   if (code !== "already_submitted" || typeof receipt !== "object" || receipt === null) return null;
-  const { roundId, submittedAnswer } = receipt as { roundId?: unknown; submittedAnswer?: unknown };
+  const { roundId, submittedAnswer, predictedAnswer } = receipt as {
+    roundId?: unknown;
+    submittedAnswer?: unknown;
+    predictedAnswer?: unknown;
+  };
   if (typeof roundId !== "number" || typeof submittedAnswer !== "string") return null;
-  return { roundId, submittedAnswer };
+  return cardDrawRecorded(roundId, submittedAnswer, predictedAnswer);
+}
+
+/** What the server's receipt for a recorded answer says, in the form this device keeps. */
+export function cardDrawRecordedFromReceipt(receipt: {
+  roundId: number;
+  submittedAnswer: string;
+  predictedAnswer?: string | null;
+}): CardDrawRecorded {
+  return cardDrawRecorded(receipt.roundId, receipt.submittedAnswer, receipt.predictedAnswer);
 }
 
 export function createCardDrawSubmitter(options: CardDrawSubmitterOptions): CardDrawSubmitter {
@@ -329,7 +356,7 @@ export function createCardDrawSubmitter(options: CardDrawSubmitterOptions): Card
     // The snapshot is the server's word on it, and survives a reload.
     const round = options.getSnapshot()?.round;
     if (round && round.roundId === roundId && round.submittedAnswer !== null) {
-      const fromSnapshot = { roundId, submittedAnswer: round.submittedAnswer };
+      const fromSnapshot = cardDrawRecorded(roundId, round.submittedAnswer, round.predictedAnswer);
       recordedByRound.set(roundId, fromSnapshot);
       return fromSnapshot;
     }
@@ -510,6 +537,64 @@ export function cardDrawSubmitErrorMessage(error: unknown): string | null {
   return typeof message === "string" && message.trim() !== "" ? message : null;
 }
 
+// ── Prediction cards on a phone ──────────────────────────────────────────────
+//
+// A prediction card is about one featured player. Everyone else guesses what
+// the featured player picks; the featured player picks their own answer and
+// predicts the most popular guess, and sends both together.
+
+/** The part of a player's snapshot a prediction card is read from. */
+export type CardDrawPlayerPredictionSnapshot = {
+  round: {
+    roundId: number;
+    predictedAnswer?: string | null;
+    prediction?: { role: string; featuredName: string | null } | null;
+  } | null;
+};
+
+export type CardDrawPlayerPrediction = {
+  /** Whether this player is the one the card is about, or one of those guessing. */
+  role: "featured" | "guesser";
+  /** The featured player's name, for the prompt the guessers see. */
+  featuredName: string | null;
+  /** The featured player's own second choice, once recorded. Always null for a guesser. */
+  predictedAnswer: string | null;
+};
+
+/**
+ * This player's part in the prediction card in play, or null when the card in
+ * play is not a prediction card.
+ *
+ * @param receipt what this device was told was recorded, which can arrive a
+ *                moment before the snapshot that shows it
+ */
+export function cardDrawPlayerPrediction(
+  snapshot: CardDrawPlayerPredictionSnapshot | null,
+  receipt: CardDrawRecorded | null = null,
+): CardDrawPlayerPrediction | null {
+  const round = snapshot?.round;
+  if (!round?.prediction) return null;
+  const role = round.prediction.role === "featured" ? "featured" : "guesser";
+  const fromReceipt = receipt && receipt.roundId === round.roundId ? receipt.predictedAnswer ?? null : null;
+  return {
+    role,
+    featuredName: round.prediction.featuredName,
+    predictedAnswer: role === "featured" ? round.predictedAnswer ?? fromReceipt : null,
+  };
+}
+
+/**
+ * What the featured player sends: both choices, or nothing yet. Null until
+ * both are picked, so the two can only ever go together.
+ */
+export function cardDrawPredictionSubmission(
+  ownAnswer: string | null,
+  predictedAnswer: string | null,
+): CardDrawSubmission | null {
+  if (!ownAnswer || !predictedAnswer) return null;
+  return { answer: ownAnswer, predictedAnswer };
+}
+
 // ── The shared host screen ───────────────────────────────────────────────────
 //
 // What the host's screen shows in a Card Draw game, worked out from the
@@ -657,4 +742,86 @@ export function cardDrawHostScreen(snapshot: CardDrawHostScreenSnapshot | null):
  */
 export function cardDrawHostErrorMessage(error: unknown): string | null {
   return cardDrawSubmitErrorMessage(error);
+}
+
+// ── Prediction cards on the host screen ──────────────────────────────────────
+
+/** The part of a host's snapshot a prediction card is read from. */
+export type CardDrawHostPredictionSnapshot = {
+  phase: string;
+  round: {
+    prediction?: {
+      featuredUserId: number | null;
+      featuredName: string | null;
+      featuredAnswered: boolean;
+      voided: boolean;
+      featuredAnswer: string | null;
+      featuredPrediction: string | null;
+      tally: Array<{ choice: string; count: number }> | null;
+      topChoices: string[] | null;
+    } | null;
+  } | null;
+};
+
+/** What a revealed prediction card shows. */
+export type CardDrawPredictionOutcome =
+  /** The featured player gave no answer: nobody scored. */
+  | { kind: "voided" }
+  | {
+      kind: "scored";
+      /** What the featured player picked for themselves. */
+      featuredAnswer: string;
+      /** What the featured player thought most of the others would guess. */
+      featuredPrediction: string | null;
+      /** How the other players guessed, in the card's own order. */
+      tally: Array<{ choice: string; count: number; top: boolean }>;
+      /** False when no other player guessed: there is no top guess. */
+      anyGuesses: boolean;
+    };
+
+export type CardDrawHostPrediction = {
+  featuredUserId: number | null;
+  featuredName: string | null;
+  /**
+   * The card is open and the featured player's answer is not in. Locking now
+   * means voiding the card, so the host is asked first.
+   */
+  lockNeedsVoid: boolean;
+  /** Null until the card is revealed: nothing is counted before then. */
+  outcome: CardDrawPredictionOutcome | null;
+};
+
+/**
+ * The prediction card in play as the host screen shows it, or null when the
+ * card in play is not a prediction card.
+ */
+export function cardDrawHostPrediction(
+  snapshot: CardDrawHostPredictionSnapshot | null,
+): CardDrawHostPrediction | null {
+  const prediction = snapshot?.round?.prediction;
+  if (!snapshot || !prediction || snapshot.phase === "waiting_for_draw") return null;
+
+  let outcome: CardDrawPredictionOutcome | null = null;
+  if (snapshot.phase === "revealed") {
+    if (prediction.voided || prediction.featuredAnswer === null) {
+      outcome = { kind: "voided" };
+    } else {
+      const top = new Set(prediction.topChoices ?? []);
+      const tally = (prediction.tally ?? []).map(({ choice, count }) => ({ choice, count, top: top.has(choice) }));
+      outcome = {
+        kind: "scored",
+        featuredAnswer: prediction.featuredAnswer,
+        featuredPrediction: prediction.featuredPrediction,
+        tally,
+        anyGuesses: tally.some((line) => line.count > 0),
+      };
+    }
+  }
+
+  return {
+    featuredUserId: prediction.featuredUserId,
+    featuredName: prediction.featuredName,
+    lockNeedsVoid: snapshot.phase === "open" && !prediction.featuredAnswered,
+    outcome,
+  };
 }

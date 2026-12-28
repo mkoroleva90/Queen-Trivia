@@ -8,6 +8,7 @@ import { getListGamesQueryKey, useUpdateGame } from '@workspace/api-client-react
 import { buildJoinUrl, formatCardNumber, joinSiteLabel } from '@workspace/card-draw-setup';
 import { Text } from '@/components/ThemedText';
 import { JoinQr } from '@/components/JoinQr';
+import { CardDrawFeaturedPicker } from '@/components/admin/CardDrawFeaturedPicker';
 import { API_BASE_URL } from '@/lib/apiBase';
 import {
   CARD_DRAW_LOBBY_REFRESH_MS,
@@ -26,7 +27,8 @@ type Props = {
 /**
  * The Card Draw lobby, filling the screen so the room can see it: the room
  * code, a QR code that opens the join page with the code filled in, and the
- * names of the players as they join. Nothing about answers is shown.
+ * names of the players as they join. Nothing about answers is shown. When the
+ * deck holds a prediction card, the host also picks the featured player here.
  * The web twin is artifacts/trivia-game/src/components/admin/CardDrawLobby.tsx.
  */
 export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
@@ -47,7 +49,9 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
   const origin = API_BASE_URL;
   const wide = width >= 768;
   const waiting = lobby?.status === 'waiting';
-  const canStart = lobby !== undefined && waiting && lobby.launchAvailable && lobby.deckReady;
+  // A deck with a prediction card is about one of the players who joined.
+  const needsFeatured = lobby !== undefined && lobby.needsFeaturedPlayer && lobby.featuredParticipantId === null;
+  const canStart = lobby !== undefined && waiting && lobby.launchAvailable && lobby.deckReady && !needsFeatured;
   const startDisabled = !canStart || updateGame.isPending;
 
   const start = () => {
@@ -112,6 +116,8 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
             </View>
             {lobby.players.length === 0 ? (
               <Text style={[s.muted, { marginTop: 16 }]}>{COPY.cardDrawSetup.lobbyNoPlayers}</Text>
+            ) : lobby.needsFeaturedPlayer && lobby.status !== 'completed' ? (
+              <CardDrawFeaturedPicker gameId={gameId} lobby={lobby} />
             ) : (
               <View style={s.players}>
                 {lobby.players.map((player) => (
@@ -144,7 +150,11 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
                   </Pressable>
                   {!canStart && (
                     <Text style={[s.muted, { marginTop: 12, textAlign: 'center' }]}>
-                      {!lobby.deckReady ? COPY.cardDrawSetup.startNeedsCards : COPY.cardDrawSetup.startUnavailable}
+                      {!lobby.deckReady
+                        ? COPY.cardDrawSetup.startNeedsCards
+                        : !lobby.launchAvailable
+                          ? COPY.cardDrawSetup.startUnavailable
+                          : COPY.cardDrawSetup.startNeedsFeatured}
                     </Text>
                   )}
                 </>

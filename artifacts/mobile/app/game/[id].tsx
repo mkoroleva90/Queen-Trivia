@@ -1026,6 +1026,8 @@ export default function GamePlayScreen() {
     const q = { ...round.question, id: round.roundId, gameId } as unknown as Question;
     switch (round.question.questionType) {
       case 'multiple_choice':
+      // A prediction card's guess is one of its choices, picked the same way.
+      case 'prediction':
         return <MultipleChoiceQ key={round.roundId} question={q} onSubmit={onAnswer} disabled={disabled} lockedAnswer={null} feedback={null} />;
       case 'ordering':
         return <OrderingQ key={round.roundId} question={q} onSubmit={onAnswer} disabled={disabled} lockedAnswer={null} />;

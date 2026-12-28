@@ -13,4 +13,5 @@ export const CardDrawQuestionQuestionType = {
   multiple_choice: 'multiple_choice',
   write_in: 'write_in',
   ordering: 'ordering',
+  prediction: 'prediction',
 } as const;

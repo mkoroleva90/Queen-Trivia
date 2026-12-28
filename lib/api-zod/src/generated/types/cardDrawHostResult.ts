@@ -15,6 +15,8 @@ export interface CardDrawHostResult {
   /** @nullable */
   submittedAnswer: string | null;
   /** @nullable */
+  predictedAnswer: string | null;
+  /** @nullable */
   isCorrect: boolean | null;
   points: number;
 }

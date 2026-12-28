@@ -7,6 +7,7 @@
  */
 
 export interface CardDrawLobbyPlayer {
+  participantId: number;
   userId: number;
   name: string;
 }

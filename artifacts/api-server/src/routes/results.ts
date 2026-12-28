@@ -1,6 +1,6 @@
 
 import { Router, type IRouter } from "express";
-import { and, eq, sql, asc, isNotNull } from "drizzle-orm";
+import { and, eq, sql, asc, isNotNull, isNull } from "drizzle-orm";
 import { requireAdmin } from "../middleware/requireAdmin.ts";
 import { requireAuth } from "../middleware/requireAuth.ts";
 import {
@@ -22,12 +22,17 @@ const router: IRouter = Router();
 
 // A Card Draw game is scored over the cards that were played and revealed. A
 // card nobody drew is not a missed question, so it is left out of the count
-// that accuracy is worked out from.
+// that accuracy is worked out from. So is a voided prediction card, which
+// nobody could score on.
 async function countRevealedCards(gameId: number): Promise<number> {
  return db
   .select({ count: sql<number>`count(*)::int` })
   .from(cardDrawRoundsTable)
-  .where(and(eq(cardDrawRoundsTable.gameId, gameId), isNotNull(cardDrawRoundsTable.revealedAt)))
+  .where(and(
+   eq(cardDrawRoundsTable.gameId, gameId),
+   isNotNull(cardDrawRoundsTable.revealedAt),
+   isNull(cardDrawRoundsTable.voidedAt),
+  ))
   .then((r) => r[0]?.count ?? 0);
 }
 

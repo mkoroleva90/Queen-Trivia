@@ -8,8 +8,20 @@ import { containsBannedContent } from "./contentFilter.ts";
 import { gradeAnswer } from "./grading.ts";
 
 /** Question types a card can hold today. */
-export const CARD_DRAW_QUESTION_TYPES = ["multiple_choice", "write_in", "ordering"] as const;
+export const CARD_DRAW_QUESTION_TYPES = ["multiple_choice", "write_in", "ordering", "prediction"] as const;
 export type CardDrawQuestionType = (typeof CARD_DRAW_QUESTION_TYPES)[number];
+
+/**
+ * A prediction card: choices to pick from and no stored correct answer. One
+ * player is featured. Everyone else guesses what the featured player picks;
+ * the featured player picks their own answer and predicts the most popular
+ * guess. It exists only in Card Draw games.
+ */
+export const CARD_DRAW_PREDICTION_TYPE = "prediction";
+
+export function isCardDrawPrediction(question: { questionType: string }): boolean {
+  return question.questionType === CARD_DRAW_PREDICTION_TYPE;
+}
 
 /** Longest short fill-in answer, counted after trimming. */
 export const CARD_DRAW_WRITE_IN_MAX_LENGTH = 200;
@@ -98,10 +110,15 @@ function optionsOf(question: StoredQuestion): Record<string, unknown> {
     : {};
 }
 
-/** The choices of a multiple-choice card, as players see them. */
+/** The choices of a multiple-choice or prediction card, as players see them. */
 function choicesOf(question: StoredQuestion): string[] | null {
   const choices = stringList(optionsOf(question).choices);
   return choices ? choices.map((choice) => decodeHtml(choice).trim()) : null;
+}
+
+/** The choices of a prediction card, in the order they are shown and counted. */
+export function cardDrawPredictionChoices(question: StoredQuestion): string[] {
+  return choicesOf(question) ?? [];
 }
 
 /** The items of an ordering card. Their stored order is the answer key. */
@@ -119,7 +136,7 @@ export function isCardDrawQuestionType(value: string): value is CardDrawQuestion
  */
 export function isPlayableCardDrawQuestion(question: StoredQuestion): boolean {
   if (!isCardDrawQuestionType(question.questionType)) return false;
-  if (question.questionType === "multiple_choice") {
+  if (question.questionType === "multiple_choice" || question.questionType === CARD_DRAW_PREDICTION_TYPE) {
     const choices = choicesOf(question);
     return choices !== null && choices.length >= 2 && new Set(choices).size === choices.length;
   }
@@ -138,7 +155,7 @@ export type CardDrawAnswerCheck =
  * Check a player's answer against the shape of the card, and return it in the
  * form that is stored. This says nothing about whether the answer is right.
  *
- *  - multiple choice: exactly one of the card's choices
+ *  - multiple choice and prediction: exactly one of the card's choices
  *  - ordering: every item once, separated by "|"
  *  - short fill-in: some text, up to CARD_DRAW_WRITE_IN_MAX_LENGTH characters
  */
@@ -146,7 +163,7 @@ export function checkCardDrawAnswer(question: StoredQuestion, rawAnswer: string)
   const answer = rawAnswer.trim();
   if (!answer) return { ok: false, reason: "invalid" };
 
-  if (question.questionType === "multiple_choice") {
+  if (question.questionType === "multiple_choice" || question.questionType === CARD_DRAW_PREDICTION_TYPE) {
     const choices = choicesOf(question);
     return choices?.includes(answer) ? { ok: true, answer } : { ok: false, reason: "invalid" };
   }
@@ -179,13 +196,16 @@ export function checkCardDrawAnswer(question: StoredQuestion, rawAnswer: string)
  *  - ordering: every item in its correct place
  *
  * A pass is never correct. Any other question type is never graded here, so
- * this cannot reach AI grading or leave anything for manual review.
+ * this cannot reach AI grading or leave anything for manual review. A
+ * prediction card has no answer to grade against: it is scored by
+ * scoreCardDrawPrediction instead.
  */
 export async function isCardDrawAnswerCorrect(
   question: StoredQuestion & { correctAnswer: string; questionText: string },
   answer: string,
 ): Promise<boolean> {
   if (answer === CARD_DRAW_PASS || !isCardDrawQuestionType(question.questionType)) return false;
+  if (isCardDrawPrediction(question)) return false;
   const options = optionsOf(question);
   const alternates = Array.isArray(options.alternateAnswers)
     ? options.alternateAnswers.filter((alternate): alternate is string => typeof alternate === "string")
@@ -200,6 +220,85 @@ export async function isCardDrawAnswerCorrect(
     decodeHtml(question.questionText),
   );
   return grade.isCorrect;
+}
+
+// ── Prediction cards ─────────────────────────────────────────────────────────
+
+/** What one player sent for a prediction card. An empty answer is a pass. */
+export type CardDrawPredictionEntry = {
+  userId: number;
+  answer: string;
+  /** Only the featured player sends one: their guess at the most popular answer among the others. */
+  predictedAnswer: string | null;
+};
+
+export type CardDrawPredictionOutcome = {
+  /** The featured player gave no answer, so nobody can score. */
+  voided: boolean;
+  /** What the featured player picked for themselves. Null when they passed or sent nothing. */
+  featuredAnswer: string | null;
+  /** What the featured player thought most of the others would guess. */
+  featuredPrediction: string | null;
+  /** How many of the other players guessed each choice, in the card's own order. Empty when voided. */
+  tally: Array<{ choice: string; count: number }>;
+  /** The most guessed choice, or every choice level at the top. Empty when nobody guessed. */
+  topChoices: string[];
+  /** Who earned the point. */
+  winners: Set<number>;
+};
+
+/**
+ * Score a prediction card. There is nothing to judge: the outcome follows
+ * from what was sent.
+ *
+ *  - every other player earns the point for guessing the featured player's
+ *    own answer
+ *  - the featured player earns the point for predicting the most popular
+ *    guess among the others — any of them, when several are level at the top
+ *  - the featured player's own picks and every pass are left out of the count
+ *  - when nobody guessed, there is no most popular guess and the featured
+ *    player earns nothing
+ *  - when the featured player gave no answer, the card is void: nobody scores
+ *
+ * Only `playerIds` are scored and counted: the players in the game at Reveal.
+ */
+export function scoreCardDrawPrediction(input: {
+  choices: string[];
+  featuredUserId: number | null;
+  playerIds: number[];
+  submissions: CardDrawPredictionEntry[];
+}): CardDrawPredictionOutcome {
+  const { choices, featuredUserId, playerIds } = input;
+  const byUser = new Map(input.submissions.map((entry) => [entry.userId, entry]));
+  const given = (answer: string | null | undefined): string | null =>
+    answer != null && answer !== CARD_DRAW_PASS && choices.includes(answer) ? answer : null;
+
+  const featured = featuredUserId === null ? undefined : byUser.get(featuredUserId);
+  const featuredAnswer = given(featured?.answer);
+  const featuredPrediction = featuredAnswer === null ? null : given(featured?.predictedAnswer);
+  if (featuredAnswer === null) {
+    return { voided: true, featuredAnswer, featuredPrediction, tally: [], topChoices: [], winners: new Set() };
+  }
+
+  const guessers = playerIds.filter((userId) => userId !== featuredUserId);
+  const guessOf = new Map(guessers.map((userId) => [userId, given(byUser.get(userId)?.answer)] as const));
+  const tally = choices.map((choice) => ({
+    choice,
+    count: guessers.filter((userId) => guessOf.get(userId) === choice).length,
+  }));
+  const most = Math.max(0, ...tally.map((line) => line.count));
+  const topChoices = most === 0 ? [] : tally.filter((line) => line.count === most).map((line) => line.choice);
+
+  const winners = new Set(guessers.filter((userId) => guessOf.get(userId) === featuredAnswer));
+  if (
+    featuredUserId !== null
+    && playerIds.includes(featuredUserId)
+    && featuredPrediction !== null
+    && topChoices.includes(featuredPrediction)
+  ) {
+    winners.add(featuredUserId);
+  }
+  return { voided: false, featuredAnswer, featuredPrediction, tally, topChoices, winners };
 }
 
 /**

@@ -278,6 +278,8 @@ describe("Card Draw — reveal, draw next and finish for a table of five", () =>
     userId: player.userId,
     userName: player.name,
     submittedAnswer,
+    // Only a prediction card has a second choice.
+    predictedAnswer: null,
     isCorrect: points > 0,
     points,
   });

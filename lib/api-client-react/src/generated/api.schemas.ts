@@ -257,6 +257,7 @@ export const QuestionInputQuestionType = {
   slider: 'slider',
   image_hotspot: 'image_hotspot',
   short_response: 'short_response',
+  prediction: 'prediction',
 } as const;
 
 /**
@@ -303,6 +304,7 @@ export const QuestionUpdateQuestionType = {
   slider: 'slider',
   image_hotspot: 'image_hotspot',
   short_response: 'short_response',
+  prediction: 'prediction',
 } as const;
 
 /**
@@ -492,6 +494,7 @@ export const QuestionQuestionType = {
   slider: 'slider',
   image_hotspot: 'image_hotspot',
   short_response: 'short_response',
+  prediction: 'prediction',
 } as const;
 
 /**
@@ -698,6 +701,7 @@ export const CardDrawQuestionQuestionType = {
   multiple_choice: 'multiple_choice',
   write_in: 'write_in',
   ordering: 'ordering',
+  prediction: 'prediction',
 } as const;
 
 /**
@@ -725,6 +729,23 @@ export interface CardDrawPlayerResult {
   totalScore: number;
 }
 
+export type CardDrawPlayerPredictionRole = typeof CardDrawPlayerPredictionRole[keyof typeof CardDrawPlayerPredictionRole];
+
+
+export const CardDrawPlayerPredictionRole = {
+  featured: 'featured',
+  guesser: 'guesser',
+} as const;
+
+/**
+ * A prediction card as one player sees it. Whether they are the featured player or one of those guessing, and whose answer is being guessed.
+ */
+export interface CardDrawPlayerPrediction {
+  role: CardDrawPlayerPredictionRole;
+  /** @nullable */
+  featuredName: string | null;
+}
+
 /**
  * The active round as one player sees it. Their own submission only, and after the host reveals the card their own award and total; never the official answer or other players' answers.
  */
@@ -736,6 +757,9 @@ export interface CardDrawPlayerRound {
   question: CardDrawQuestion | null;
   /** @nullable */
   submittedAnswer: string | null;
+  /** @nullable */
+  predictedAnswer: string | null;
+  prediction: CardDrawPlayerPrediction | null;
   result: CardDrawPlayerResult | null;
 }
 
@@ -757,6 +781,8 @@ export interface CardDrawSubmissionAck {
   roundId: number;
   cardNumber: number;
   submittedAnswer: string;
+  /** @nullable */
+  predictedAnswer: string | null;
   submittedAt: string;
 }
 
@@ -784,6 +810,8 @@ export interface CardDrawHostResult {
   /** @nullable */
   submittedAnswer: string | null;
   /** @nullable */
+  predictedAnswer: string | null;
+  /** @nullable */
   isCorrect: boolean | null;
   points: number;
 }
@@ -793,6 +821,31 @@ export interface CardDrawHostStanding {
   userName: string;
   totalPoints: number;
   rank: number;
+}
+
+export type CardDrawHostPredictionTallyItem = {
+  choice: string;
+  count: number;
+};
+
+/**
+ * A prediction card on the host screen. Until the card is revealed it says only who is featured and whether their answer is in. What they picked, what they predicted and how the others guessed stay null until the round is revealed.
+ */
+export interface CardDrawHostPrediction {
+  /** @nullable */
+  featuredUserId: number | null;
+  /** @nullable */
+  featuredName: string | null;
+  featuredAnswered: boolean;
+  voided: boolean;
+  /** @nullable */
+  featuredAnswer: string | null;
+  /** @nullable */
+  featuredPrediction: string | null;
+  /** @nullable */
+  tally: CardDrawHostPredictionTallyItem[] | null;
+  /** @nullable */
+  topChoices: string[] | null;
 }
 
 /**
@@ -812,6 +865,7 @@ export interface CardDrawHostRound {
   submissions: CardDrawHostSubmission[];
   /** @nullable */
   results: CardDrawHostResult[] | null;
+  prediction: CardDrawHostPrediction | null;
 }
 
 /**
@@ -876,6 +930,7 @@ export interface CardDrawDeckInput {
 }
 
 export interface CardDrawLobbyPlayer {
+  participantId: number;
   userId: number;
   name: string;
 }
@@ -901,6 +956,9 @@ export interface CardDrawLobby {
   cardNumbers: number[];
   deckReady: boolean;
   launchAvailable: boolean;
+  needsFeaturedPlayer: boolean;
+  /** @nullable */
+  featuredParticipantId: number | null;
   players: CardDrawLobbyPlayer[];
 }
 

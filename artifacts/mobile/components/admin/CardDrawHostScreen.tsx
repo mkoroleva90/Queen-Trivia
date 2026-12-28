@@ -5,11 +5,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { COPY } from '@workspace/copy';
 import { getListGamesQueryKey, type CardDrawHostView, type Game } from '@workspace/api-client-react';
-import { cardDrawGridColumns, cardDrawHostErrorMessage, cardDrawHostScreen, describeCardDrawAnswer } from '@workspace/card-draw-sync';
+import {
+  cardDrawGridColumns,
+  cardDrawHostErrorMessage,
+  cardDrawHostPrediction,
+  cardDrawHostScreen,
+  describeCardDrawAnswer,
+} from '@workspace/card-draw-sync';
 import { formatCardNumber } from '@workspace/card-draw-setup';
 import { Text } from '@/components/ThemedText';
 import { useCardDrawHostSync } from '@/hooks/useCardDrawSync';
 import { FittedImage, getSafeImageUrl } from '@/app/game/[id]';
+import { CardDrawPredictionSummary } from '@/components/admin/CardDrawPredictionSummary';
 import {
   drawNextCardDrawCard,
   finishCardDrawGame,
@@ -31,6 +38,9 @@ type Props = {
  * Everything shown comes from the server's round, so reopening the app lands
  * on the same card and the same totals. It never shows what a player sent
  * before the reveal, and never the official answer.
+ * A prediction card names its featured player, asks before locking without
+ * their answer (keep waiting, or void the card), and once revealed shows
+ * their answer, their prediction and how the others guessed.
  * The web twin is artifacts/trivia-game/src/components/admin/CardDrawHostScreen.tsx.
  */
 export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
@@ -55,7 +65,10 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
   // One action at a time: a second tap does nothing until the first is answered.
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<'lock' | 'finish' | null>(null);
+  const [confirm, setConfirm] = useState<'lock' | 'void' | 'finish' | null>(null);
+  // Set only while the card in play is a prediction card.
+  const prediction = cardDrawHostPrediction(snapshot);
+  const featuredName = prediction?.featuredName ?? COPY.cardDrawHost.featuredFallback;
   // Only say "reconnecting" once there has been a connection to lose.
   const wasConnected = useRef(false);
   if (connected) wasConnected.current = true;
@@ -93,10 +106,39 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
       .finally(() => setBusy(false));
   };
 
-  const lock = () => {
+  const lock = (voidCard = false) => {
     if (roundId === null) return;
-    act(() => lockCardDrawRound(game.id, roundId));
+    act(() => lockCardDrawRound(game.id, roundId, voidCard));
   };
+
+  // What the question on screen asks, and what agreeing to it does.
+  const asking = confirm === 'void'
+    ? {
+        title: COPY.cardDrawHost.voidWarnTitle(featuredName),
+        body: COPY.cardDrawHost.voidWarnBody,
+        cancel: COPY.cardDrawHost.lockCancelBtn,
+        agree: COPY.cardDrawHost.voidConfirmBtn,
+        run: () => lock(true),
+      }
+    : confirm === 'lock'
+      ? {
+          title: COPY.cardDrawHost.lockWarnTitle(screen.missingCount),
+          body: COPY.cardDrawHost.lockWarnBody,
+          cancel: COPY.cardDrawHost.lockCancelBtn,
+          agree: COPY.cardDrawHost.lockConfirmBtn,
+          run: () => lock(),
+        }
+      : confirm === 'finish'
+        ? {
+            title: COPY.cardDrawHost.finishTitle,
+            body: screen.unplayedCards > 0
+              ? COPY.cardDrawHost.finishEarlyBody(screen.unplayedCards)
+              : COPY.cardDrawHost.finishBody,
+            cancel: COPY.cardDrawHost.finishCancelBtn,
+            agree: COPY.cardDrawHost.finishConfirmBtn,
+            run: finish,
+          }
+        : null;
 
   const cardLabel = screen.cardNumber === null ? '' : formatCardNumber(screen.cardNumber);
   const canFinish = screen.stage === 'draw' || screen.stage === 'revealed';
@@ -115,6 +157,11 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
         <Text style={s.cardChipText}>{COPY.cardDrawPlay.cardLabel(cardLabel)}</Text>
       </View>
       {round.question && <Text style={s.question}>{round.question.questionText}</Text>}
+      {prediction && screen.stage !== 'revealed' && (
+        <Text style={s.predictionAbout} testID="card-draw-prediction-about">
+          {COPY.cardDrawHost.predictionAbout(featuredName)}
+        </Text>
+      )}
       {imageUrl && <FittedImage uri={imageUrl} style={{ borderRadius: 12 }} />}
       {screen.stage !== 'revealed' && listed && listed.length > 0 && (
         <View style={s.choices}>
@@ -144,7 +191,12 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
               size={18}
               color={player.answered ? '#35d07f' : '#66728a'}
             />
-            <Text style={s.playerName} numberOfLines={1}>{player.userName}</Text>
+            <View style={s.playerWho}>
+              <Text style={s.playerName} numberOfLines={1}>{player.userName}</Text>
+              {prediction?.featuredUserId === player.userId && (
+                <Text style={s.featuredTagText}>{COPY.cardDrawHost.featuredTag}</Text>
+              )}
+            </View>
             <Text style={[s.playerTag, { color: player.answered ? '#35d07f' : '#66728a' }]}>
               {player.answered
                 ? COPY.cardDrawHost.answeredTag
@@ -268,7 +320,12 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
             )}
             {answers}
             {screen.stage === 'open'
-              ? primary(COPY.cardDrawHost.lockBtn, () => (screen.missingCount > 0 ? setConfirm('lock') : lock()))
+              ? primary(COPY.cardDrawHost.lockBtn, () => (
+                  // A prediction card cannot be scored without its featured player's answer.
+                  prediction?.lockNeedsVoid ? setConfirm('void')
+                    : screen.missingCount > 0 ? setConfirm('lock')
+                      : lock()
+                ))
               : primary(COPY.cardDrawHost.revealBtn, () => { if (roundId !== null) act(() => revealCardDrawRound(game.id, roundId)); })}
           </View>
         </View>
@@ -280,6 +337,7 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
         <View style={[s.columns, wide ? s.row : null]}>
           {prompt}
           <View style={[s.side, wide ? { flex: 1.4 } : null]}>
+            {prediction && <CardDrawPredictionSummary prediction={prediction} />}
             <View style={s.panel} testID="card-draw-board">
               <Text style={s.heading}>{COPY.cardDrawHost.boardTitle}</Text>
               <View style={s.boardHead}>
@@ -291,14 +349,23 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
               </View>
               {(screen.board ?? []).map((row) => {
                 const shown = describeCardDrawAnswer(row.answer, round?.question?.questionType);
+                // The featured player's line shows both of their choices.
+                const both = prediction?.outcome?.kind === 'scored'
+                  && prediction.featuredUserId === row.userId
+                  && prediction.outcome.featuredPrediction !== null
+                  ? COPY.cardDrawHost.predictionFeaturedAnswer(
+                      prediction.outcome.featuredAnswer,
+                      prediction.outcome.featuredPrediction,
+                    )
+                  : null;
                 return (
                   <View key={row.userId} style={s.boardRow}>
                     <Text style={[s.boardRank, s.colRank]}>{row.rank}</Text>
                     <Text style={[s.boardName, s.colPlayer]}>{row.userName}</Text>
                     <Text style={[s.boardAnswer, s.colAnswer, shown.kind === 'none' ? { color: '#66728a' } : null]}>
-                      {shown.kind === 'list'
+                      {both ?? (shown.kind === 'list'
                         ? shown.items.join(' → ')
-                        : shown.kind === 'text' ? shown.text : COPY.cardDrawHost.noAnswer}
+                        : shown.kind === 'text' ? shown.text : COPY.cardDrawHost.noAnswer)}
                     </Text>
                     <Text style={[s.boardPoints, s.colCard, { color: row.points > 0 ? '#35d07f' : '#66728a' }]}>
                       {COPY.cardDrawHost.pointChange(row.points)}
@@ -307,7 +374,7 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
                   </View>
                 );
               })}
-              <Text style={s.note}>{COPY.cardDrawHost.keyNote}</Text>
+              {!prediction && <Text style={s.note}>{COPY.cardDrawHost.keyNote}</Text>}
             </View>
             {primary(
               COPY.cardDrawHost.drawNextBtn,
@@ -356,34 +423,22 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
         {body}
       </ScrollView>
 
-      {confirm && (
+      {asking && (
         <View style={s.overlay}>
           <View style={s.dialog} accessibilityViewIsModal accessibilityRole="alert">
-            <Text style={s.dialogTitle}>
-              {confirm === 'lock' ? COPY.cardDrawHost.lockWarnTitle(screen.missingCount) : COPY.cardDrawHost.finishTitle}
-            </Text>
-            <Text style={s.dialogBody}>
-              {confirm === 'lock'
-                ? COPY.cardDrawHost.lockWarnBody
-                : screen.unplayedCards > 0
-                  ? COPY.cardDrawHost.finishEarlyBody(screen.unplayedCards)
-                  : COPY.cardDrawHost.finishBody}
-            </Text>
+            <Text style={s.dialogTitle}>{asking.title}</Text>
+            <Text style={s.dialogBody}>{asking.body}</Text>
             <View style={s.dialogBtns}>
               <Pressable accessibilityRole="button" onPress={() => setConfirm(null)} style={s.dialogCancel}>
-                <Text style={s.dialogCancelText}>
-                  {confirm === 'lock' ? COPY.cardDrawHost.lockCancelBtn : COPY.cardDrawHost.finishCancelBtn}
-                </Text>
+                <Text style={s.dialogCancelText}>{asking.cancel}</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
                 disabled={busy}
-                onPress={confirm === 'lock' ? lock : finish}
+                onPress={asking.run}
                 style={[s.dialogConfirm, { opacity: busy ? 0.5 : 1 }]}
               >
-                <Text style={s.dialogConfirmText}>
-                  {confirm === 'lock' ? COPY.cardDrawHost.lockConfirmBtn : COPY.cardDrawHost.finishConfirmBtn}
-                </Text>
+                <Text style={s.dialogConfirmText}>{asking.agree}</Text>
               </Pressable>
             </View>
           </View>
@@ -453,8 +508,11 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, borderWidth: 1,
     paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#0a1019', borderColor: '#1b2740',
   },
-  playerName: { flex: 1, minWidth: 0, fontSize: 18, fontWeight: '600', color: '#eef2f8' },
+  playerName: { fontSize: 18, fontWeight: '600', color: '#eef2f8' },
   playerTag: { fontSize: 12, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase' },
+  predictionAbout: { fontSize: 18, lineHeight: 25, fontWeight: '600', color: '#ffe500' },
+  playerWho: { flex: 1, minWidth: 0 },
+  featuredTagText: { fontSize: 10, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: '#ffe500' },
   lockedHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   lockedTitle: { fontSize: 20, fontWeight: '800', color: '#ffe500' },
   standingRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },

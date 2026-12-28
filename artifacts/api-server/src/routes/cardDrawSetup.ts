@@ -6,8 +6,9 @@
  *   GET /games/:gameId/card-draw/deck      the game's cards, for its editor
  *   PUT /games/:gameId/card-draw/deck      opt in or out, and number the cards
  *   GET /games/:gameId/card-draw/lobby     room code, cards and who has joined
+ *   PUT /games/:gameId/card-draw/featured-player   who prediction cards are about
  *
- * All four are for the game's own host.
+ * All five are for the game's own host.
  *
  * Card Draw is off unless the server's environment switches it on:
  *   CARD_DRAW_SETUP_ENABLED=true    hosts may opt in and number cards
@@ -22,6 +23,10 @@
  *
  * A Card Draw game is Host only: the host runs the cards and is never a
  * player, so only the phones that joined appear in the lobby and standings.
+ *
+ * A deck with a prediction card needs a featured player: one of the players
+ * who joined, picked by participant id in the lobby. The game cannot start
+ * without one, and the choice can change between cards, never during one.
  *
  * Nothing here carries an answer key, a response or a score.
  */
@@ -40,6 +45,7 @@ import {
 import {
   CardDrawGameParams,
   CardDrawDeckBody,
+  CardDrawFeaturedPlayerBody,
   CardDrawDeckSchema,
   CardDrawLobbySchema,
   CardDrawAvailabilitySchema,
@@ -53,6 +59,7 @@ import { decodeHtml } from "../lib/decodeHtml.ts";
 import {
   CARD_DRAW_MAX_CARDS,
   CARD_DRAW_MAX_CARD_NUMBER,
+  CARD_DRAW_PREDICTION_TYPE,
   cardDrawAvailability,
   checkCardDrawDeck,
   isPlayableCardDrawQuestion,
@@ -147,6 +154,22 @@ async function readDeck(
 }
 
 /**
+ * The game's featured player, by participant id: null when none is chosen or
+ * the one chosen is no longer in this game.
+ */
+async function readFeaturedParticipantId(tx: Tx, gameId: number): Promise<number | null> {
+  const [featured] = await tx
+    .select({ id: gameParticipantsTable.id })
+    .from(cardDrawGamesTable)
+    .innerJoin(gameParticipantsTable, and(
+      eq(gameParticipantsTable.id, cardDrawGamesTable.featuredParticipantId),
+      eq(gameParticipantsTable.gameId, cardDrawGamesTable.gameId),
+    ))
+    .where(eq(cardDrawGamesTable.gameId, gameId));
+  return featured?.id ?? null;
+}
+
+/**
  * Fix a Card Draw game's deck as it starts. Called by the game update route
  * inside its transaction, with the game row locked, when a Card Draw game
  * goes live. Returns a refusal when the game cannot start; otherwise the
@@ -175,6 +198,12 @@ export async function freezeCardDrawDeck(tx: Tx, gameId: number): Promise<CardDr
     .map((card) => card.cardNumber);
   if (unplayable.length > 0) {
     return refuse(409, "card_type_not_supported", COPY.cardDraw.cardTypeNotSupported, { cardNumbers: unplayable });
+  }
+
+  // A deck with a prediction card is about one of the players who joined.
+  if (cards.some((card) => card.questionType === CARD_DRAW_PREDICTION_TYPE)
+    && await readFeaturedParticipantId(tx, gameId) === null) {
+    return refuse(409, "featured_player_required", COPY.cardDraw.featuredPlayerRequired);
   }
 
   // The first start sets the time; a later one leaves it as it was.
@@ -273,6 +302,16 @@ router.put("/games/:gameId/card-draw/deck", requireAdmin, async (req, res): Prom
     if (enabled && game.hostUserId !== null) {
       return refuse(409, "card_draw_host_plays", COPY.cardDraw.hostAlreadyPlays);
     }
+    // A prediction question can only be played as a card, so a game that
+    // holds one stays a Card Draw game.
+    if (!enabled) {
+      const [prediction] = await tx
+        .select({ id: questionsTable.id })
+        .from(questionsTable)
+        .where(and(eq(questionsTable.gameId, gameId), eq(questionsTable.questionType, CARD_DRAW_PREDICTION_TYPE)))
+        .limit(1);
+      if (prediction) return refuse(409, "card_draw_prediction_questions", COPY.cardDraw.predictionBlocksOptOut);
+    }
 
     const questionIds = cards.map((card) => card.questionId);
     const questions = questionIds.length > 0
@@ -331,6 +370,73 @@ router.put("/games/:gameId/card-draw/deck", requireAdmin, async (req, res): Prom
   res.json(outcome);
 });
 
+/**
+ * The lobby: room code, cards and who has joined, in joining order. The host
+ * is not a player in a Card Draw game and is never listed. Returns null for a
+ * game that is not a Card Draw game.
+ */
+async function readLobby(tx: Tx, gameId: number): Promise<CardDrawLobby | null> {
+  const [game] = await tx
+    .select({
+      id: gamesTable.id,
+      topic: gamesTable.topic,
+      status: gamesTable.status,
+      accessCode: gamesTable.accessCode,
+      playMode: gamesTable.playMode,
+      hostUserId: gamesTable.hostUserId,
+    })
+    .from(gamesTable)
+    .where(eq(gamesTable.id, gameId));
+  if (!game || game.playMode !== "card_draw") return null;
+
+  const cards = await tx
+    .select({
+      cardNumber: cardDrawCardsTable.cardNumber,
+      questionType: questionsTable.questionType,
+      options: questionsTable.options,
+    })
+    .from(cardDrawCardsTable)
+    .leftJoin(questionsTable, eq(cardDrawCardsTable.questionId, questionsTable.id))
+    .where(eq(cardDrawCardsTable.gameId, gameId))
+    .orderBy(asc(cardDrawCardsTable.cardNumber));
+
+  // Everyone who joined from a phone, in the order they joined.
+  const joined = await tx
+    .select({
+      participantId: gameParticipantsTable.id,
+      userId: gameParticipantsTable.userId,
+      name: usersTable.name,
+    })
+    .from(gameParticipantsTable)
+    .innerJoin(usersTable, eq(gameParticipantsTable.userId, usersTable.id))
+    .where(eq(gameParticipantsTable.gameId, gameId))
+    .orderBy(asc(gameParticipantsTable.joinedAt), asc(gameParticipantsTable.id));
+  const seen = new Set<number>();
+  const players = joined.filter((player) => {
+    if (player.userId === game.hostUserId || seen.has(player.userId)) return false;
+    seen.add(player.userId);
+    return true;
+  });
+
+  const featuredParticipantId = await readFeaturedParticipantId(tx, gameId);
+
+  return CardDrawLobbySchema.parse({
+    gameId: game.id,
+    topic: decodeHtml(game.topic),
+    status: game.status,
+    accessCode: game.accessCode,
+    cardNumbers: cards.map((card) => card.cardNumber),
+    deckReady: cards.length > 0 && cards.every((card) => card.questionType !== null
+      && isPlayableCardDrawQuestion({ questionType: card.questionType, options: card.options })),
+    launchAvailable: cardDrawAvailability().launch,
+    needsFeaturedPlayer: cards.some((card) => card.questionType === CARD_DRAW_PREDICTION_TYPE),
+    featuredParticipantId: players.some((player) => player.participantId === featuredParticipantId)
+      ? featuredParticipantId
+      : null,
+    players,
+  });
+}
+
 router.get("/games/:gameId/card-draw/lobby", requireAdmin, async (req, res): Promise<void> => {
   const params = CardDrawGameParams.safeParse(req.params);
   if (!params.success) {
@@ -340,64 +446,90 @@ router.get("/games/:gameId/card-draw/lobby", requireAdmin, async (req, res): Pro
   const { gameId } = params.data;
   if (!await assertGameOwnership(req, res, gameId)) return;
 
-  const lobby = await db.transaction(async (tx): Promise<CardDrawLobby | null> => {
-    const [game] = await tx
-      .select({
-        id: gamesTable.id,
-        topic: gamesTable.topic,
-        status: gamesTable.status,
-        accessCode: gamesTable.accessCode,
-        playMode: gamesTable.playMode,
-        hostUserId: gamesTable.hostUserId,
-      })
-      .from(gamesTable)
-      .where(eq(gamesTable.id, gameId));
-    if (!game || game.playMode !== "card_draw") return null;
-
-    const cards = await tx
-      .select({
-        cardNumber: cardDrawCardsTable.cardNumber,
-        questionType: questionsTable.questionType,
-        options: questionsTable.options,
-      })
-      .from(cardDrawCardsTable)
-      .leftJoin(questionsTable, eq(cardDrawCardsTable.questionId, questionsTable.id))
-      .where(eq(cardDrawCardsTable.gameId, gameId))
-      .orderBy(asc(cardDrawCardsTable.cardNumber));
-
-    // Everyone who joined from a phone, in the order they joined. The host
-    // is not a player in a Card Draw game and is never listed.
-    const joined = await tx
-      .select({ userId: gameParticipantsTable.userId, name: usersTable.name })
-      .from(gameParticipantsTable)
-      .innerJoin(usersTable, eq(gameParticipantsTable.userId, usersTable.id))
-      .where(eq(gameParticipantsTable.gameId, gameId))
-      .orderBy(asc(gameParticipantsTable.joinedAt), asc(gameParticipantsTable.id));
-    const seen = new Set<number>();
-    const players = joined.filter((player) => {
-      if (player.userId === game.hostUserId || seen.has(player.userId)) return false;
-      seen.add(player.userId);
-      return true;
-    });
-
-    return CardDrawLobbySchema.parse({
-      gameId: game.id,
-      topic: decodeHtml(game.topic),
-      status: game.status,
-      accessCode: game.accessCode,
-      cardNumbers: cards.map((card) => card.cardNumber),
-      deckReady: cards.length > 0 && cards.every((card) => card.questionType !== null
-        && isPlayableCardDrawQuestion({ questionType: card.questionType, options: card.options })),
-      launchAvailable: cardDrawAvailability().launch,
-      players,
-    });
-  }, SNAPSHOT);
+  const lobby = await db.transaction((tx) => readLobby(tx, gameId), SNAPSHOT);
 
   if (!lobby) {
     res.status(404).json({ error: COPY.cardDraw.notEnabled, code: "card_draw_not_enabled" });
     return;
   }
   res.json(lobby);
+});
+
+// ── The featured player ──────────────────────────────────────────────────────
+
+router.put("/games/:gameId/card-draw/featured-player", requireAdmin, async (req, res): Promise<void> => {
+  const params = CardDrawGameParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const body = CardDrawFeaturedPlayerBody.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: body.error.message });
+    return;
+  }
+  const { gameId } = params.data;
+  const { participantId } = body.data;
+  if (!await assertGameOwnership(req, res, gameId)) return;
+
+  const outcome = await db.transaction(async (tx) => {
+    // The game row first, exclusively, like starting the game and removing a
+    // player: neither can interleave with this choice.
+    const [game] = await tx
+      .select({ status: gamesTable.status, playMode: gamesTable.playMode, hostUserId: gamesTable.hostUserId })
+      .from(gamesTable)
+      .where(eq(gamesTable.id, gameId))
+      .for("update");
+    if (!game || game.playMode !== "card_draw") {
+      return refuse(404, "card_draw_not_enabled", COPY.cardDraw.notEnabled);
+    }
+    if (game.status === "completed") {
+      return refuse(409, "game_not_live", COPY.cardDraw.featuredPlayerGameOver);
+    }
+
+    // Never during a card: the card in play keeps who it was opened about.
+    const [state] = await tx
+      .select({ phase: cardDrawGamesTable.phase })
+      .from(cardDrawGamesTable)
+      .where(eq(cardDrawGamesTable.gameId, gameId))
+      .for("update");
+    if (state && state.phase !== "waiting_for_draw") {
+      return refuse(409, "round_in_progress", COPY.cardDraw.featuredPlayerRoundInPlay);
+    }
+
+    if (participantId !== null) {
+      const [participant] = await tx
+        .select({ userId: gameParticipantsTable.userId })
+        .from(gameParticipantsTable)
+        .where(and(eq(gameParticipantsTable.id, participantId), eq(gameParticipantsTable.gameId, gameId)));
+      // The host runs the cards and is never the one they are about.
+      if (!participant || participant.userId === game.hostUserId) {
+        return refuse(404, "featured_player_not_found", COPY.cardDraw.featuredPlayerNotFound);
+      }
+    }
+
+    // The game's Card Draw row can exist before the game starts, to hold this
+    // choice. Its deck stays unfrozen until the game goes live.
+    await tx
+      .insert(cardDrawGamesTable)
+      .values({ gameId, featuredParticipantId: participantId })
+      .onConflictDoUpdate({
+        target: cardDrawGamesTable.gameId,
+        set: { featuredParticipantId: participantId, updatedAt: sql`now()` },
+      });
+
+    return readLobby(tx, gameId);
+  });
+
+  if (isCardDrawSetupRefusal(outcome)) {
+    res.status(outcome.status).json({ error: outcome.error, code: outcome.code, ...outcome.extra });
+    return;
+  }
+  if (!outcome) {
+    res.status(404).json({ error: COPY.cardDraw.notEnabled, code: "card_draw_not_enabled" });
+    return;
+  }
+  res.json(outcome);
 });
 
 export default router;

@@ -43,7 +43,7 @@ const CardDrawQuestionOptionsSchema = zod
 /** What a question card shows. Never the correct answer, points or grading data. */
 export const CardDrawQuestionSchema = zod.object({
   questionText: zod.string(),
-  questionType: zod.enum(["multiple_choice", "write_in", "ordering"]),
+  questionType: zod.enum(["multiple_choice", "write_in", "ordering", "prediction"]),
   options: CardDrawQuestionOptionsSchema,
   imageUrl: zod.string().nullable(),
 });
@@ -56,6 +56,15 @@ export const CardDrawPlayerResultSchema = zod.object({
   totalScore: zod.number(),
 });
 
+/**
+ * A prediction card as one player sees it: whether they are the featured
+ * player or one of those guessing, and whose answer is being guessed.
+ */
+export const CardDrawPlayerPredictionSchema = zod.object({
+  role: zod.enum(["featured", "guesser"]),
+  featuredName: zod.string().nullable(),
+});
+
 export const CardDrawPlayerRoundSchema = zod.object({
   roundId: zod.number(),
   roundNumber: zod.number(),
@@ -65,6 +74,11 @@ export const CardDrawPlayerRoundSchema = zod.object({
   // null: nothing sent yet. Empty: the player passed, or sent nothing before
   // the host locked the card.
   submittedAnswer: zod.string().nullable(),
+  // The featured player's own second choice on a prediction card: the answer
+  // they think most of the others will guess. null for everyone else.
+  predictedAnswer: zod.string().nullable(),
+  // null unless the card is a prediction card.
+  prediction: CardDrawPlayerPredictionSchema.nullable(),
   // null until the host reveals the card.
   result: CardDrawPlayerResultSchema.nullable(),
 });
@@ -86,6 +100,8 @@ export const CardDrawSubmissionAckSchema = zod.object({
   roundId: zod.number(),
   cardNumber: zod.number(),
   submittedAnswer: zod.string(),
+  // The featured player's second choice on a prediction card, else null.
+  predictedAnswer: zod.string().nullable(),
   submittedAt: zod.string(),
 });
 
@@ -109,6 +125,8 @@ export const CardDrawHostResultSchema = zod.object({
   userId: zod.number(),
   userName: zod.string(),
   submittedAnswer: zod.string().nullable(),
+  // The featured player's second choice on a prediction card, else null.
+  predictedAnswer: zod.string().nullable(),
   isCorrect: zod.boolean().nullable(),
   points: zod.number(),
 });
@@ -118,6 +136,23 @@ export const CardDrawHostStandingSchema = zod.object({
   userName: zod.string(),
   totalPoints: zod.number(),
   rank: zod.number(),
+});
+
+/**
+ * A prediction card on the host screen. Until the card is revealed it says
+ * only who is featured and whether their answer is in. What they picked,
+ * what they predicted and how the others guessed stay null until Reveal.
+ */
+export const CardDrawHostPredictionSchema = zod.object({
+  featuredUserId: zod.number().nullable(),
+  featuredName: zod.string().nullable(),
+  featuredAnswered: zod.boolean(),
+  // Revealed without an answer from the featured player: nobody scored.
+  voided: zod.boolean(),
+  featuredAnswer: zod.string().nullable(),
+  featuredPrediction: zod.string().nullable(),
+  tally: zod.array(zod.object({ choice: zod.string(), count: zod.number() })).nullable(),
+  topChoices: zod.array(zod.string()).nullable(),
 });
 
 /**
@@ -135,6 +170,8 @@ export const CardDrawHostRoundSchema = zod.object({
   revealedAt: zod.string().nullable(),
   submissions: zod.array(CardDrawHostSubmissionSchema),
   results: zod.array(CardDrawHostResultSchema).nullable(),
+  // null unless the card is a prediction card.
+  prediction: CardDrawHostPredictionSchema.nullable(),
 });
 
 export const CardDrawHostViewSchema = zod.object({
@@ -189,12 +226,36 @@ export const CARD_DRAW_ANSWER_MAX_LENGTH = 2000;
 
 /**
  * POST /api/games/:gameId/card-draw/rounds/:roundId/submissions — a player
- * sends either an answer or a pass, never both.
+ * sends either an answer or a pass, never both. On a prediction card the
+ * featured player sends their own answer and their prediction together, as
+ * one submission.
  */
 export const CardDrawSubmitBody = zod.union([
   zod.object({ answer: zod.string().max(CARD_DRAW_ANSWER_MAX_LENGTH) }).strict(),
+  zod.object({
+    answer: zod.string().max(CARD_DRAW_ANSWER_MAX_LENGTH),
+    predictedAnswer: zod.string().max(CARD_DRAW_ANSWER_MAX_LENGTH),
+  }).strict(),
   zod.object({ pass: zod.literal(true) }).strict(),
 ]);
+
+/**
+ * POST /api/games/:gameId/card-draw/rounds/:roundId/lock — the host locks
+ * answers. A prediction card whose featured player has not answered is only
+ * locked when the host says to void it: nobody will score.
+ */
+export const CardDrawLockBody = zod.object({
+  voidWithoutFeaturedAnswer: zod.boolean().optional(),
+});
+
+/**
+ * PUT /api/games/:gameId/card-draw/featured-player — the host picks, by
+ * participant id, the joined player prediction cards are about. null clears
+ * the choice.
+ */
+export const CardDrawFeaturedPlayerBody = zod.object({
+  participantId: zod.number().int().positive().nullable(),
+}).strict();
 
 // ── Setup: availability, the deck and the lobby ─────────────────────────────
 
@@ -254,7 +315,11 @@ export const CardDrawLobbySchema = zod.object({
   cardNumbers: zod.array(zod.number().int()),
   deckReady: zod.boolean(),
   launchAvailable: zod.boolean(),
+  // The deck holds a prediction card, so a featured player must be chosen.
+  needsFeaturedPlayer: zod.boolean(),
+  featuredParticipantId: zod.number().int().nullable(),
   players: zod.array(zod.object({
+    participantId: zod.number().int(),
     userId: zod.number().int(),
     name: zod.string(),
   })),

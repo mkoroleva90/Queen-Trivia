@@ -464,7 +464,7 @@ describe("Card Draw — answering the card in play", () => {
     assert.equal(res.status, 201, JSON.stringify(res.body));
     assert.deepEqual(
       Object.keys(res.body).sort(),
-      ["cardNumber", "gameId", "roundId", "submittedAnswer", "submittedAt"],
+      ["cardNumber", "gameId", "predictedAnswer", "roundId", "submittedAnswer", "submittedAt"],
     );
     assert.equal(res.body.gameId, game.id);
     assert.equal(res.body.roundId, roundId);
@@ -480,7 +480,7 @@ describe("Card Draw — answering the card in play", () => {
     assert.equal(res.body.receipt.submittedAnswer, "Mossford");
     assert.deepEqual(
       Object.keys(res.body.receipt).sort(),
-      ["cardNumber", "gameId", "roundId", "submittedAnswer", "submittedAt"],
+      ["cardNumber", "gameId", "predictedAnswer", "roundId", "submittedAnswer", "submittedAt"],
     );
     const pass = await submit(pip, game, roundId, { pass: true });
     assert.equal(pass.status, 409);
@@ -646,7 +646,7 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
       assert.deepEqual(Object.keys(view).sort(), ["gameId", "phase", "revision", "round"]);
       assert.deepEqual(
         Object.keys(view.round).sort(),
-        ["cardKind", "cardNumber", "question", "result", "roundId", "roundNumber", "submittedAnswer"],
+        ["cardKind", "cardNumber", "predictedAnswer", "prediction", "question", "result", "roundId", "roundNumber", "submittedAnswer"],
       );
       // The player's own award is only ever filled in at the reveal.
       assert.equal(view.round.result, null);

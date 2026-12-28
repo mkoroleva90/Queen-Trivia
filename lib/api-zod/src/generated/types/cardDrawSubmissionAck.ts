@@ -14,5 +14,7 @@ export interface CardDrawSubmissionAck {
   roundId: number;
   cardNumber: number;
   submittedAnswer: string;
+  /** @nullable */
+  predictedAnswer: string | null;
   submittedAt: string;
 }

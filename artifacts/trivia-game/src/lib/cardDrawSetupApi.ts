@@ -38,6 +38,17 @@ export function fetchCardDrawLobby(gameId: number): Promise<CardDrawLobby> {
   return customFetch<CardDrawLobby>(`/api/games/${gameId}/card-draw/lobby`);
 }
 
+/**
+ * Choose the player prediction cards are about, by their participant id.
+ * Answers with the lobby as it now stands.
+ */
+export function setCardDrawFeaturedPlayer(gameId: number, participantId: number | null): Promise<CardDrawLobby> {
+  return customFetch<CardDrawLobby>(`/api/games/${gameId}/card-draw/featured-player`, {
+    method: "PUT",
+    body: JSON.stringify({ participantId }),
+  });
+}
+
 /** Turn Card Draw on or off for a draft game, keeping the card numbers it has. */
 export async function setCardDrawEnabled(gameId: number, enabled: boolean): Promise<CardDrawDeck> {
   const deck = await fetchCardDrawDeck(gameId);

@@ -20,4 +20,5 @@ export const QuestionQuestionType = {
   slider: 'slider',
   image_hotspot: 'image_hotspot',
   short_response: 'short_response',
+  prediction: 'prediction',
 } as const;

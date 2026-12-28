@@ -70,6 +70,7 @@ const TYPE_ICONS: Record<string, string> = {
   true_false: 'toggle', write_in: 'pencil', short_response: 'chatbubble',
   ordering: 'list', slider: 'options', image_recognition: 'image',
   image_hotspot: 'locate', matching: 'git-compare-outline',
+  prediction: 'sparkles',
 };
 
 const TYPE_LABELS: Record<string, string> = COPY.questionType;

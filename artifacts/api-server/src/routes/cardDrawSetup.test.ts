@@ -560,6 +560,9 @@ describe("Card Draw setup — lobby, roster and starting", () => {
       cardNumbers: [2, 7, 15],
       deckReady: true,
       launchAvailable: false,
+      // No prediction card in this deck, so nobody needs to be featured.
+      needsFeaturedPlayer: false,
+      featuredParticipantId: null,
       players: [],
     });
   });
@@ -580,9 +583,12 @@ describe("Card Draw setup — lobby, roster and starting", () => {
 
     const res = await getLobby(host, game);
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.deepEqual(res.body.players, players.map(({ userId, name }) => ({ userId, name })));
+    assert.deepEqual(
+      res.body.players.map(({ userId, name }: { userId: number; name: string }) => ({ userId, name })),
+      players.map(({ userId, name }) => ({ userId, name })),
+    );
     assert.equal(res.body.players.length, 5);
-    assert.deepEqual(Object.keys(res.body.players[0]).sort(), ["name", "userId"]);
+    assert.deepEqual(Object.keys(res.body.players[0]).sort(), ["name", "participantId", "userId"]);
     // Names and a count, and nothing about answers or scores.
     for (const key of ANSWER_KEYS) assert.equal(allKeys(res.body).has(key), false, key);
     for (const secret of [LIGHTHOUSE.correct, BAKER.correct, BAKER_ALIAS, LIGHTHOUSE.text]) {
@@ -606,7 +612,10 @@ describe("Card Draw setup — lobby, roster and starting", () => {
     }
 
     const lobby = await getLobby(host, game);
-    assert.deepEqual(lobby.body.players, players.map(({ userId, name }) => ({ userId, name })));
+    assert.deepEqual(
+      lobby.body.players.map(({ userId, name }: { userId: number; name: string }) => ({ userId, name })),
+      players.map(({ userId, name }) => ({ userId, name })),
+    );
     const rows = await pool.query("SELECT id FROM game_participants WHERE game_id = $1 AND user_id = $2", [game.id, wren.userId]);
     assert.equal(rows.rows.length, 1);
   });
@@ -714,7 +723,10 @@ describe("Card Draw setup — lobby, roster and starting", () => {
     const lobby = await getLobby(host, game);
     assert.equal(lobby.body.status, "active");
     assert.equal(lobby.body.accessCode, game.code);
-    assert.deepEqual(lobby.body.players, players.map(({ userId, name }) => ({ userId, name })));
+    assert.deepEqual(
+      lobby.body.players.map(({ userId, name }: { userId: number; name: string }) => ({ userId, name })),
+      players.map(({ userId, name }) => ({ userId, name })),
+    );
 
     // And so does the host's game screen: five in the standings.
     const view = await asHost(host).get(`/api/games/${game.id}/card-draw/host`);

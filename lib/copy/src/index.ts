@@ -525,11 +525,32 @@ export const COPY = {
     /** A card points at a question that is not in this game. */
     cardQuestionNotFound: "That question isn't in this game.",
     /** A card holds a question type Card Draw cannot run. */
-    cardTypeNotSupported: 'Cards can be multiple choice, write-in or ordering questions.',
+    cardTypeNotSupported: 'Cards can be multiple choice, write-in, ordering or prediction questions.',
     /** The host tried to start a Card Draw game that has no cards. */
     deckEmpty:         'Give at least one question a card number before starting.',
     /** The host tried to turn on Card Draw for a game the host already plays in. */
     hostAlreadyPlays:  "This game already has its host as a player, so it can't use Card Draw.",
+    // ── Prediction cards ──
+    /** The host tried to start a game, or open a prediction card, with no featured player chosen. */
+    featuredPlayerRequired: 'Choose the featured player before playing a prediction card.',
+    /** The host picked a featured player who is not in this game. */
+    featuredPlayerNotFound: "That player isn't in this game.",
+    /** The host tried to change the featured player while a card is in play. */
+    featuredPlayerRoundInPlay: 'Finish the card in play before changing the featured player.',
+    /** The host tried to change the featured player of a game that has ended. */
+    featuredPlayerGameOver: 'This game has ended.',
+    /** The host tried to lock a prediction card before the featured player answered. */
+    featuredAnswerMissing: "The featured player hasn't answered. Keep waiting, or void this card.",
+    /** The featured player sent one choice instead of two. */
+    predictionNeedsBoth: 'Pick your own answer and your prediction, then send both together.',
+    /** The host tried to add a prediction question to a game that does not use Card Draw. */
+    predictionNeedsCardDraw: 'Prediction questions only work in a Card Draw game.',
+    /** A prediction question was saved without enough choices. */
+    predictionNeedsChoices: 'A prediction question needs at least 2 different choices.',
+    /** The host tried to turn off Card Draw while the game holds prediction questions. */
+    predictionBlocksOptOut: "Remove this game's prediction questions before turning off Card Draw.",
+    /** A question other than a prediction was saved without a correct answer. */
+    correctAnswerRequired: 'This question needs a correct answer.',
   },
 
   /**
@@ -628,6 +649,21 @@ export const COPY = {
     startFailed:     "Couldn't start the game. Please try again.",
     /** Under the title once the game is live. */
     lobbyLive:       'This game is live.',
+    // ── Featured player (lobby, only when the deck has a prediction card) ──
+    /** Heading above the choice of featured player. */
+    featuredTitle:   'Featured player',
+    /** Under the heading: what the choice is for. */
+    featuredHelp:    'Prediction cards are about one player. Tap their name.',
+    /** Small tag on the chosen player's name. */
+    featuredTag:     'Featured',
+    /** Accessible name of a player's button. */
+    featuredSelectLabel: (name: string) => `Make ${name} the featured player`,
+    /** Accessible name of the chosen player's button. */
+    featuredSelectedLabel: (name: string) => `${name} is the featured player`,
+    /** Under the Start button while no featured player is chosen. */
+    startNeedsFeatured: 'Choose the featured player before starting.',
+    /** The choice could not be saved, and the server gave no reason. */
+    featuredFailed:  "Couldn't set the featured player. Please try again.",
   },
 
   /**
@@ -680,6 +716,21 @@ export const COPY = {
     /** The host finished the game; the results page is about to open. */
     finishedTitle:   'Game over',
     finishedBody:    'Opening the results…',
+    // ── Prediction cards ──
+    /** Stands in for the featured player's name when it cannot be shown. */
+    featuredFallback: 'the featured player',
+    /** Above the choices, for everyone except the featured player. */
+    predictGuessHint: (name: string) => `What will ${name} pick? Choose one.`,
+    /** The featured player's first choice. */
+    predictOwnTitle:  'Your answer',
+    predictOwnHint:   'Pick your own answer.',
+    /** The featured player's second choice. */
+    predictOthersTitle: 'Your prediction',
+    predictOthersHint:  'Which answer will most of the others guess?',
+    /** Sends the featured player's two choices together. */
+    predictSubmitBtn: 'Lock in both',
+    /** Label above the featured player's second choice once it is sent. */
+    yourPrediction:   'Your prediction',
   },
 
   /**
@@ -755,6 +806,32 @@ export const COPY = {
     actionFailed:    "That didn't go through. Check the connection and try again.",
     /** The screen has lost its live connection to the game. */
     reconnecting:    'Reconnecting…',
+    // ── Prediction cards ──
+    /** Stands in for the featured player's name when it cannot be shown. */
+    featuredFallback: 'The featured player',
+    /** Under the prompt while a prediction card is open or locked. */
+    predictionAbout: (name: string) => `Everyone is guessing ${name}'s answer. ${name} also predicts the top guess.`,
+    /** Beside the featured player's name in the list of who has answered. */
+    featuredTag:     'Featured',
+    /** Shown before locking a prediction card the featured player has not answered. */
+    voidWarnTitle:   (name: string) => `${name} hasn't answered`,
+    voidWarnBody:    "This card can't be scored without their answer. Keep waiting, or void the card: nobody gets a point. It can't be undone.",
+    voidConfirmBtn:  'Void card',
+    /** The results of a voided prediction card. */
+    voidedTitle:     'Card voided',
+    voidedBody:      (name: string) => `${name} didn't answer, so nobody scores on this card.`,
+    /** The featured player's own answer, shown once the card is revealed. */
+    predictionChose: (name: string) => `${name} chose`,
+    /** The featured player's prediction of the top guess. */
+    predictionPredicted: (name: string) => `${name} predicted the group would say`,
+    /** How the other players guessed. */
+    predictionTallyTitle: 'What the group guessed',
+    /** Small tag on the most guessed choice, or on each choice level at the top. */
+    predictionTopTag: 'Top guess',
+    /** In place of the counts when no other player guessed. */
+    predictionNoGuesses: 'Nobody else guessed.',
+    /** The Answer column on the featured player's line. */
+    predictionFeaturedAnswer: (answer: string, predicted: string) => `Chose ${answer} · predicted ${predicted}`,
   },
 
   /**
@@ -1755,6 +1832,13 @@ export const COPY = {
         emptyError: 'Every ordering item must be non-empty',
         uniqueError: 'Ordering items must be unique',
       },
+      /** A Card Draw prediction question: choices only, no correct answer. Both platforms. */
+      prediction: {
+        choicesLabel: 'Choices',
+        help: 'There is no correct answer to mark. Everyone guesses what the featured player picks, and the featured player predicts the most popular guess.',
+        minError: 'Add at least 2 choices',
+        uniqueError: 'Choices must be different',
+      },
       multiSelect: {
         choicesLabel: 'Choices',
         choiceLabel: 'Choice',
@@ -1877,6 +1961,7 @@ export const COPY = {
     image_recognition: 'Image',
     image_hotspot:     'Image Hotspot',
     matching:          'Matching',
+    prediction:        'Prediction',
   },
 
   /**

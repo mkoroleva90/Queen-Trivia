@@ -5,6 +5,7 @@ import type { CardDrawPlayerRound, CardDrawPlayerView } from "@workspace/api-cli
 import {
   CardDrawSubmitRefused,
   cardDrawPendingRetry,
+  cardDrawPlayerPrediction,
   cardDrawPlayerScreen,
   cardDrawSubmitErrorMessage,
   describeCardDrawAnswer,
@@ -13,6 +14,7 @@ import {
   type CardDrawSubmission,
 } from "@workspace/card-draw-sync";
 import { formatCardNumber } from "@workspace/card-draw-setup";
+import { CardDrawPredictionPicker } from "./CardDrawPredictionPicker";
 
 type Props = {
   /** The player's live view of the game, from useCardDrawPlayerSync. */
@@ -49,6 +51,8 @@ const PANEL = {
  * snapshot, so a refresh lands on the same state. It never shows another
  * player's answer or a correct answer, and shows the player's own award and
  * total only once the host has revealed the card.
+ * On a prediction card the featured player picks two choices and sends them
+ * together; everyone else guesses the featured player's answer.
  * The mobile twin is artifacts/mobile/components/game/CardDrawPlayer.tsx.
  */
 export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Props) {
@@ -63,6 +67,10 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
   const round = snapshot?.round ?? null;
   const roundId = round?.roundId ?? null;
   const retry = cardDrawPendingRetry(failed, snapshot, screen);
+  // Set only while the card in play is a prediction card.
+  const prediction = cardDrawPlayerPrediction(snapshot, receipt);
+  const predictionChoices = ((round?.question?.options as { choices?: unknown } | null)?.choices as unknown[] | undefined ?? [])
+    .filter((choice): choice is string => typeof choice === "string");
 
   // A new card, or a card that moved on, starts with nothing pending.
   useEffect(() => {
@@ -95,6 +103,17 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
           {shown.kind === "none" ? COPY.cardDrawPlay.noAnswer : shown.text}
         </p>
       )}
+      {/* The featured player's second choice, sent together with the first. */}
+      {prediction?.role === "featured" && shown.kind !== "none" && prediction.predictedAnswer && (
+        <>
+          <p className="pt-2 text-[11px] font-bold uppercase" style={{ letterSpacing: ".12em", color: "#a3aec2" }}>
+            {COPY.cardDrawPlay.yourPrediction}
+          </p>
+          <p className="break-words text-[15px] font-semibold text-white" data-testid="card-draw-your-prediction">
+            {prediction.predictedAnswer}
+          </p>
+        </>
+      )}
     </div>
   );
 
@@ -117,6 +136,11 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
         >
           {round.question.questionText}
         </h2>
+      )}
+      {prediction?.role === "guesser" && (
+        <p className="text-sm font-semibold" style={{ color: "#ffe500" }} data-testid="card-draw-predict-hint">
+          {COPY.cardDrawPlay.predictGuessHint(prediction.featuredName ?? COPY.cardDrawPlay.featuredFallback)}
+        </p>
       )}
       {imageUrl && (
         <div className="overflow-hidden rounded-xl border border-border/50 bg-background/60">
@@ -196,7 +220,16 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
             </div>
           )}
 
-          {renderInput(round, (answer) => send({ answer }), submitting)}
+          {prediction?.role === "featured" ? (
+            <CardDrawPredictionPicker
+              key={round.roundId}
+              choices={predictionChoices}
+              disabled={submitting}
+              onSubmit={send}
+            />
+          ) : (
+            renderInput(round, (answer) => send({ answer }), submitting)
+          )}
 
           {confirmPass ? (
             <div className="rounded-[14px] p-4 space-y-3 text-center" style={PANEL}>

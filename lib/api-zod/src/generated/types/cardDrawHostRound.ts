@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CardDrawCardKind } from './cardDrawCardKind';
+import type { CardDrawHostPrediction } from './cardDrawHostPrediction';
 import type { CardDrawHostResult } from './cardDrawHostResult';
 import type { CardDrawHostSubmission } from './cardDrawHostSubmission';
 import type { CardDrawQuestion } from './cardDrawQuestion';
@@ -27,4 +28,5 @@ export interface CardDrawHostRound {
   submissions: CardDrawHostSubmission[];
   /** @nullable */
   results: CardDrawHostResult[] | null;
+  prediction: CardDrawHostPrediction | null;
 }

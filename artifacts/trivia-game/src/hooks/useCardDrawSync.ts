@@ -20,6 +20,7 @@ import {
 import {
   CardDrawSubmitRefused,
   cardDrawRecordedFromApiError,
+  cardDrawRecordedFromReceipt,
   createCardDrawSubmitter,
   createCardDrawSync,
   type CardDrawRecorded,
@@ -149,7 +150,8 @@ export function useCardDrawPlayerSync(gameId: number | null, callbacks: GameCall
               `/api/games/${gameId}/card-draw/rounds/${roundId}/submissions`,
               { method: "POST", body: JSON.stringify(submission) },
             );
-            return { roundId: receipt.roundId, submittedAnswer: receipt.submittedAnswer };
+            // Both choices, when the featured player answered a prediction card.
+            return cardDrawRecordedFromReceipt(receipt);
           },
           recordedFromError: cardDrawRecordedFromApiError,
         })

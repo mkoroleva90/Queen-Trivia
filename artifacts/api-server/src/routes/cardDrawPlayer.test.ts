@@ -160,7 +160,7 @@ function allKeys(value: unknown, found = new Set<string>()): Set<string> {
 
 /** Everything a phone may ever be sent about a card, and nothing else. */
 const VIEW_KEYS = ["gameId", "revision", "phase", "round"];
-const ROUND_KEYS = ["roundId", "roundNumber", "cardNumber", "cardKind", "question", "submittedAnswer", "result"];
+const ROUND_KEYS = ["roundId", "roundNumber", "cardNumber", "cardKind", "question", "submittedAnswer", "predictedAnswer", "prediction", "result"];
 const NEVER_ON_A_PHONE = [
   "correctAnswer", "alternateAnswers", "rubric", "isCorrect", "results", "standings", "submissions",
   "userId", "userName", "totalPoints", "rank", "explanation", "factCheckUrl",
@@ -278,7 +278,7 @@ describe("Card Draw on two phones — card 02, multiple choice", () => {
   it("gives a receipt and nothing more, and keeps the answer across a refresh", async () => {
     const sent = await send(wren, game, roundId, { answer: LIGHTHOUSE.correctAnswer });
     assert.equal(sent.status, 201, JSON.stringify(sent.body));
-    assert.deepEqual(Object.keys(sent.body).sort(), ["cardNumber", "gameId", "roundId", "submittedAnswer", "submittedAt"]);
+    assert.deepEqual(Object.keys(sent.body).sort(), ["cardNumber", "gameId", "predictedAnswer", "roundId", "submittedAnswer", "submittedAt"]);
     assert.equal(sent.body.submittedAnswer, LIGHTHOUSE.correctAnswer);
 
     // Refresh, twice: the same receipt each time, and no award yet.

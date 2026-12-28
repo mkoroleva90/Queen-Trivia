@@ -31,6 +31,8 @@ export const questionsTable = pgTable("questions", {
       "slider",
       "image_hotspot",
       "short_response",
+      // Card Draw only: selectable choices and no stored correct answer.
+      "prediction",
   ],
  }).notNull(),
  correctAnswer: text("correct_answer").notNull(),

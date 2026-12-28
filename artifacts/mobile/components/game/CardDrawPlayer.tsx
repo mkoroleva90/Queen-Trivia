@@ -6,6 +6,7 @@ import type { CardDrawPlayerRound, CardDrawPlayerView } from '@workspace/api-cli
 import {
   CardDrawSubmitRefused,
   cardDrawPendingRetry,
+  cardDrawPlayerPrediction,
   cardDrawPlayerScreen,
   cardDrawSubmitErrorMessage,
   describeCardDrawAnswer,
@@ -16,6 +17,7 @@ import {
 import { formatCardNumber } from '@workspace/card-draw-setup';
 import { Text } from '@/components/ThemedText';
 import { useColors } from '@/hooks/useColors';
+import { CardDrawPredictionPicker } from './CardDrawPredictionPicker';
 
 type Props = {
   /** The player's live view of the game, from useCardDrawPlayerSync. */
@@ -47,6 +49,8 @@ type Props = {
  * snapshot, so reopening the app lands on the same state. It never shows
  * another player's answer or a correct answer, and shows the player's own
  * award and total only once the host has revealed the card.
+ * On a prediction card the featured player picks two choices and sends them
+ * together; everyone else guesses the featured player's answer.
  * The web twin is artifacts/trivia-game/src/components/game/CardDrawPlayer.tsx.
  */
 export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) {
@@ -62,6 +66,10 @@ export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) 
   const round = snapshot?.round ?? null;
   const roundId = round?.roundId ?? null;
   const retry = cardDrawPendingRetry(failed, snapshot, screen);
+  // Set only while the card in play is a prediction card.
+  const prediction = cardDrawPlayerPrediction(snapshot, receipt);
+  const predictionChoices = ((round?.question?.options as { choices?: unknown } | null)?.choices as unknown[] | undefined ?? [])
+    .filter((choice): choice is string => typeof choice === 'string');
 
   // A new card, or a card that moved on, starts with nothing pending.
   useEffect(() => {
@@ -94,6 +102,17 @@ export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) 
           {shown.kind === 'none' ? COPY.cardDrawPlay.noAnswer : shown.text}
         </Text>
       )}
+      {/* The featured player's second choice, sent together with the first. */}
+      {prediction?.role === 'featured' && shown.kind !== 'none' && prediction.predictedAnswer ? (
+        <>
+          <Text style={[styles.answerLabel, styles.predictionLabel, { color: colors.mutedForeground }]}>
+            {COPY.cardDrawPlay.yourPrediction}
+          </Text>
+          <Text style={[styles.answerText, { color: colors.foreground }]} testID="card-draw-your-prediction">
+            {prediction.predictedAnswer}
+          </Text>
+        </>
+      ) : null}
     </View>
   );
 
@@ -104,6 +123,11 @@ export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) 
       </View>
       {round.question && (
         <Text style={[styles.questionText, { color: colors.foreground }]}>{round.question.questionText}</Text>
+      )}
+      {prediction?.role === 'guesser' && (
+        <Text style={styles.predictHint} testID="card-draw-predict-hint">
+          {COPY.cardDrawPlay.predictGuessHint(prediction.featuredName ?? COPY.cardDrawPlay.featuredFallback)}
+        </Text>
       )}
       {image}
     </>
@@ -168,7 +192,11 @@ export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) 
           )}
 
           <View key={round.roundId} style={styles.inputBody}>
-            {renderInput(round, (answer) => send({ answer }), submitting)}
+            {prediction?.role === 'featured' ? (
+              <CardDrawPredictionPicker choices={predictionChoices} disabled={submitting} onSubmit={send} />
+            ) : (
+              renderInput(round, (answer) => send({ answer }), submitting)
+            )}
           </View>
 
           {confirmPass ? (
@@ -289,6 +317,8 @@ const styles = StyleSheet.create({
   answerBlock: { alignItems: 'center', gap: 4 },
   answerLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 1.5, textTransform: 'uppercase' },
   answerText: { fontSize: 15, fontWeight: '600', textAlign: 'center' },
+  predictionLabel: { marginTop: 8 },
+  predictHint: { fontSize: 14, fontWeight: '600', lineHeight: 20, color: '#ffe500' },
   award: { fontSize: 30, fontWeight: '900', textAlign: 'center', fontFamily: 'Manrope_800ExtraBold' },
   total: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
   retryBox: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 10, backgroundColor: 'rgba(255,0,128,.10)' },

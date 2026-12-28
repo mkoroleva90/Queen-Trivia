@@ -4,6 +4,7 @@ import { COPY } from "@workspace/copy";
 import { getListGamesQueryKey, useUpdateGame } from "@workspace/api-client-react";
 import { buildJoinUrl, formatCardNumber, joinSiteLabel } from "@workspace/card-draw-setup";
 import { JoinQr } from "@/components/JoinQr";
+import { CardDrawFeaturedPicker } from "@/components/admin/CardDrawFeaturedPicker";
 import { useToast } from "@/hooks/use-toast";
 import {
   CARD_DRAW_LOBBY_REFRESH_MS,
@@ -27,7 +28,8 @@ function publicOrigin(): string {
 /**
  * The Card Draw lobby, filling the screen so the room can see it: the room
  * code, a QR code that opens the join page with the code filled in, and the
- * names of the players as they join. Nothing about answers is shown.
+ * names of the players as they join. Nothing about answers is shown. When the
+ * deck holds a prediction card, the host also picks the featured player here.
  * The mobile twin is artifacts/mobile/components/admin/CardDrawLobby.tsx.
  */
 export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
@@ -45,7 +47,9 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
 
   const origin = publicOrigin();
   const waiting = lobby?.status === "waiting";
-  const canStart = lobby !== undefined && waiting && lobby.launchAvailable && lobby.deckReady;
+  // A deck with a prediction card is about one of the players who joined.
+  const needsFeatured = lobby !== undefined && lobby.needsFeaturedPlayer && lobby.featuredParticipantId === null;
+  const canStart = lobby !== undefined && waiting && lobby.launchAvailable && lobby.deckReady && !needsFeatured;
 
   const start = () => {
     updateGame.mutate(
@@ -117,6 +121,8 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
               </div>
               {lobby.players.length === 0 ? (
                 <p className="mt-4 text-base text-[#9aa6bc]">{COPY.cardDrawSetup.lobbyNoPlayers}</p>
+              ) : lobby.needsFeaturedPlayer && lobby.status !== "completed" ? (
+                <CardDrawFeaturedPicker gameId={gameId} lobby={lobby} />
               ) : (
                 <ul className="mt-4 flex flex-wrap gap-2">
                   {lobby.players.map((player) => (
@@ -150,7 +156,11 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
                     </button>
                     {!canStart && (
                       <p className="mt-3 text-center text-sm text-[#9aa6bc]">
-                        {!lobby.deckReady ? COPY.cardDrawSetup.startNeedsCards : COPY.cardDrawSetup.startUnavailable}
+                        {!lobby.deckReady
+                          ? COPY.cardDrawSetup.startNeedsCards
+                          : !lobby.launchAvailable
+                            ? COPY.cardDrawSetup.startUnavailable
+                            : COPY.cardDrawSetup.startNeedsFeatured}
                       </p>
                     )}
                   </>

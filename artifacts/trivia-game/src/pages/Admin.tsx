@@ -27,6 +27,7 @@ import { RunModeScreen, type RunMode } from "@/components/RunModeScreen";
 import { JoinCodeScreen } from "@/components/JoinCodeScreen";
 import { CardDrawDeckPanel } from "@/components/admin/CardDrawDeckPanel";
 import { CardDrawLobby } from "@/components/admin/CardDrawLobby";
+import { PredictionChoicesEditor } from "@/components/admin/PredictionChoicesEditor";
 import { CardDrawHostScreen } from "@/components/admin/CardDrawHostScreen";
 import { setCardDrawEnabled, useCardDrawAvailability } from "@/lib/cardDrawSetupApi";
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from "@/components/OpenTdbQuestionMixSelector";
@@ -239,6 +240,8 @@ const DEFAULT_POINTS: Record<QuestionType, number> = {
  slider: 10,
  image_hotspot: 15,
  short_response: 10,
+ // Card Draw scores every card one point.
+ prediction: 1,
 };
 const emptyForm: QuestionFormState = {
     questionText: "",
@@ -509,6 +512,11 @@ export function buildPayload(form: QuestionFormState, orderIndex: number) {
          correctAnswer: form.correctAnswer.trim(),
         };
     }
+    // A prediction question has choices and no correct answer.
+    if (form.questionType === "prediction") {
+        const choices = form.choices.map((c) => c.trim()).filter(Boolean);
+        return { ...base, options: { choices }, correctAnswer: "" };
+    }
 if (form.questionType === "ordering") {
     const items = form.orderingItems.map((item) => item.trim());
     return {
@@ -649,6 +657,10 @@ export function validateForm(form: QuestionFormState): string | null {
      if (!form.correctAnswer.trim()) return COPY.questionEditor.validation.selectCorrectAnswer;
         if (!choices.includes(form.correctAnswer.trim()))
          return COPY.questionEditor.validation.answerMustBeChoice;
+    } else if (form.questionType === "prediction") {
+        const choices = form.choices.map((c) => c.trim()).filter(Boolean);
+        if (choices.length < 2) return COPY.questionEditor.specialist.prediction.minError;
+        if (new Set(choices).size !== choices.length) return COPY.questionEditor.specialist.prediction.uniqueError;
     } else if (form.questionType === "ordering") {
         const items = form.orderingItems.map((item) => item.trim());
         if (items.length < 3) return COPY.questionEditor.specialist.ordering.minError;
@@ -729,6 +741,7 @@ const TYPE_META: Record<
  slider: { label: COPY.questionType.slider, Icon: SlidersHorizontal, color: "text-yellow-400" },
  image_hotspot: { label: COPY.questionType.image_hotspot, Icon: ImageIcon, color: "text-rose-400" },
  short_response: { label: COPY.questionType.short_response, Icon: PenLine, color: "text-violet-400" },
+ prediction: { label: COPY.questionType.prediction, Icon: Sparkles, color: "text-pink-400" },
 };
 
 
@@ -748,12 +761,15 @@ function QuestionForm({
  pending,
  submitLabel,
  onFillWithAi,
+ allowPrediction = false,
 }: {
  initial: QuestionFormState;
  onSubmit: (form: QuestionFormState) => void;
  pending: boolean;
  submitLabel: string;
  onFillWithAi?: (type: QuestionType) => Promise<QuestionFormState | null>;
+ /** Offer the Prediction type: only a Card Draw game can play one. */
+ allowPrediction?: boolean;
 }) {
  const [form, setForm] = useState<QuestionFormState>(initial);
  const [aiLoading, setAiLoading] = useState(false);
@@ -802,7 +818,10 @@ return (
   <div className="space-y-2">
    <Label>{COPY.questionEditor.typeLabel}</Label>
    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-    {(Object.keys(TYPE_META) as QuestionType[]).map((t) => {
+    {(Object.keys(TYPE_META) as QuestionType[])
+     // A question that already is a prediction keeps its type on show.
+     .filter((t) => t !== "prediction" || allowPrediction || form.questionType === "prediction")
+     .map((t) => {
      const { label, Icon, color } = TYPE_META[t];
      const active = form.questionType === t;
      return (
@@ -822,7 +841,8 @@ return (
       );
   })}
     </div>
-    {onFillWithAi && (
+    {/* A prediction question is about the people at the table: nothing to generate. */}
+    {onFillWithAi && form.questionType !== "prediction" && (
      <Button
       type="button"
       variant="outline"
@@ -935,6 +955,11 @@ return (
  </p>
 )}
    </div>
+  )}
+
+  {/* ── Prediction (Card Draw): choices only, no correct answer ── */}
+  {form.questionType === "prediction" && (
+    <PredictionChoicesEditor choices={form.choices} onChange={(choices) => set("choices", choices)} />
   )}
 
   {(form.questionType === "ordering"
@@ -1349,7 +1374,7 @@ return (
     <span className="text-xs text-accent font-semibold flex items-center gap-0.5">
      <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
     </span>
-    {q.questionType !== "matching" && (
+    {q.questionType !== "matching" && q.questionType !== "prediction" && (
         <span className="text-xs text-muted-foreground truncate max-w-[200px]">
          {COPY.gameEditor.answerPrefix}: <span className="text-secondary">{q.correctAnswer}</span>
         </span>
@@ -1575,6 +1600,7 @@ return (
 </DialogHeader>
 <QuestionForm
  key={editing?.id ?? "new"}
+ allowPrediction={game.playMode === "card_draw"}
  initial={editing ? formFromQuestion(editing) : emptyForm}
  pending={createQuestion.isPending || updateQuestion.isPending}
  submitLabel={editing ? COPY.btn.saveChanges : COPY.btn.addQuestion}
@@ -2791,7 +2817,7 @@ return (
             <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
             </span>
            </div>
-           {q.questionType !== "matching" && (
+           {q.questionType !== "matching" && q.questionType !== "prediction" && (
             <p className="text-xs text-muted-foreground">
            {COPY.gameEditor.answerPrefix}: <span className="text-secondary font-medium">{q.correctAnswer}</span>
            </p>
