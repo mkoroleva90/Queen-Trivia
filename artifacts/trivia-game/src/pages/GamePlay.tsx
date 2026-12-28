@@ -447,6 +447,9 @@ function SortableItem({
         cursor: answered ? "default" : isDragging ? "grabbing" : "grab",
         opacity: isDragging ? 0.7 : 1,
         userSelect: "none",
+        // Without this a finger drag on a phone is taken by the browser as a
+        // page scroll and the drag is cancelled before the row can move.
+        touchAction: answered ? "auto" : "none",
       }}
       {...attributes}
       {...(!answered ? listeners : {})}
