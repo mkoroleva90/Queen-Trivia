@@ -27,6 +27,8 @@ packages = ["eas-cli"]
 
 [userenv.shared]
 CAPACITOR_SERVER_URL = "https://mktrivia.com"
+CARD_DRAW_LAUNCH_ENABLED = "true"
+CARD_DRAW_SETUP_ENABLED = "true"
 ENFORCE_FREE_TIER_LIMITS = "true"
 FREE_TIER_AI_ACTIONS_PER_MONTH = "150"
 FREE_TIER_GAMES_PER_MONTH = "20"
