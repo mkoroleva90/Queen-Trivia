@@ -16,6 +16,8 @@ The web and mobile apps must have identical flows, features, and wording; every 
 ## Run & Operate
 
 - `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/api-server run dev:card-draw` — the same, with Card Draw setup and starting switched on (`CARD_DRAW_SETUP_ENABLED=true`, `CARD_DRAW_LAUNCH_ENABLED=true`). For local testing against a local database that has migration `0015` applied. Both switches are off everywhere else, production included, unless set there.
+- `pnpm --filter @workspace/api-server run seed:card-draw-local -- --host-email <email>` — add the fictional three-card Card Draw test deck (cards 02, 07, 15) to a local database. Refuses to run against production or a non-local database.
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec (**broken on Node 24 — hand-patch instead, see Gotchas**)

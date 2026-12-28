@@ -2,6 +2,7 @@ import { COPY } from "@workspace/copy";
 import { CrownMark } from "@/components/Brand";
 import { ArrowLeft, Check } from "lucide-react";
 import { motion } from "framer-motion";
+import { Switch } from "@/components/ui/switch";
 
 export type RunMode = "hostOnly" | "hostPlay";
 
@@ -13,6 +14,12 @@ type Props = {
   onContinue: () => void;
   /** Leaves the build flow (back to the games list). Matches mobile. */
   onBack?: () => void;
+  /**
+   * The Card Draw opt-in. Left out while Card Draw setup is switched off, and
+   * then this screen is exactly as it was. Card Draw is Host only, so while
+   * it is on, Host & play cannot be picked.
+   */
+  cardDraw?: { value: boolean; onChange: (value: boolean) => void };
 };
 
 const OPTIONS: Array<{ mode: RunMode; label: string; desc: string }> = [
@@ -25,7 +32,7 @@ const OPTIONS: Array<{ mode: RunMode; label: string; desc: string }> = [
  * before the join-code step. Design-handoff "1a" treatment: two equal
  * color-blocked cards side by side, Continue bottom-right.
  */
-export function RunModeScreen({ value, onSelect, onContinue, onBack }: Props) {
+export function RunModeScreen({ value, onSelect, onContinue, onBack, cardDraw }: Props) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -49,13 +56,15 @@ export function RunModeScreen({ value, onSelect, onContinue, onBack }: Props) {
       <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-5">
         {OPTIONS.map(({ mode, label, desc }) => {
           const selected = value === mode;
+          const unavailable = mode === "hostPlay" && cardDraw?.value === true;
           return (
             <button
               key={mode}
               type="button"
               onClick={() => onSelect(mode)}
               aria-pressed={selected}
-              className={`relative flex flex-col items-center gap-[14px] rounded-[22px] p-[26px] text-center transition ${
+              disabled={unavailable}
+              className={`relative flex flex-col items-center gap-[14px] rounded-[22px] p-[26px] text-center transition disabled:opacity-40 ${
                 selected
                   ? "bg-[rgba(245,19,140,0.14)] border-[1.5px] border-[#f5138c] shadow-[0_0_0_4px_rgba(245,19,140,0.15)]"
                   : "bg-[#12151f] border-[1.5px] border-[#232a38] hover:border-[#39414f]"
@@ -81,6 +90,24 @@ export function RunModeScreen({ value, onSelect, onContinue, onBack }: Props) {
           );
         })}
       </div>
+
+      {cardDraw && (
+        <label className="mt-5 flex cursor-pointer items-start gap-4 rounded-[22px] border-[1.5px] border-[#232a38] bg-[#12151f] p-5">
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-bold text-white">{COPY.cardDrawSetup.optInLabel}</span>
+            <span className="mt-1 block text-sm leading-[1.5] text-[#8b93a4]">{COPY.cardDrawSetup.optInDesc}</span>
+            {cardDraw.value && (
+              <span className="mt-2 block text-sm leading-[1.5] text-[#cfd4de]">{COPY.cardDrawSetup.hostOnlyNote}</span>
+            )}
+          </span>
+          <Switch
+            checked={cardDraw.value}
+            onCheckedChange={cardDraw.onChange}
+            aria-label={COPY.cardDrawSetup.optInLabel}
+            className="mt-1"
+          />
+        </label>
+      )}
 
       <div className="mt-7 flex justify-end">
         <button

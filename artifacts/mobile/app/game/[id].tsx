@@ -31,11 +31,13 @@ import {
   useListUserAnswers,
   useSubmitAnswer,
 } from '@workspace/api-client-react';
-import type { Question } from '@workspace/api-client-react';
+import type { CardDrawPlayerRound, Question } from '@workspace/api-client-react';
 import { useColors } from '@/hooks/useColors';
 import { PLAYER_TOKEN_KEY, useAuth } from '@/context/AuthContext';
 import { getItem } from '@/lib/storage';
 import { useGameSocket } from '@/hooks/useSocket';
+import { useCardDrawPlayerSync } from '@/hooks/useCardDrawSync';
+import { CardDrawPlayer } from '@/components/game/CardDrawPlayer';
 import { COPY } from '@workspace/copy';
 import { ReportModal } from '@/components/ReportModal';
 
@@ -79,7 +81,7 @@ function getImageAttribution(options: unknown): { creditLine: string; licenseNam
 // thumb.wikimedia.org since 2026. Mirrors the server's allow-list.
 const WIKIMEDIA_IMAGE_HOSTNAMES = ['upload.wikimedia.org', 'thumb.wikimedia.org'];
 
-function getSafeImageUrl(imageUrl: string | null | undefined): string | null {
+export function getSafeImageUrl(imageUrl: string | null | undefined): string | null {
   if (!imageUrl) return null;
   try {
     const url = new URL(imageUrl);
@@ -323,7 +325,7 @@ function useImageAspect(uri: string | null | undefined): number {
 }
 
 /** Full-width image shown at its own aspect ratio, never cropped (matches web object-contain). */
-function FittedImage({ uri, style }: { uri: string; style?: object }) {
+export function FittedImage({ uri, style }: { uri: string; style?: object }) {
   const aspect = useImageAspect(uri);
   return <Image source={{ uri }} style={[{ width: '100%', aspectRatio: aspect }, style]} resizeMode="contain" />;
 }
@@ -822,12 +824,15 @@ export default function GamePlayScreen() {
     query: { enabled: !!gameId && !!playerToken, queryKey: getGetGameQueryKey(gameId), refetchInterval: 10000 },
     request: playerRequest,
   });
+  // A Card Draw game is one card at a time, driven by the host: it has its
+  // own live view below, and none of the self-paced loading or its socket.
+  const isCardDraw = game?.playMode === 'card_draw';
   const { data: questions, isError: questionsLoadError, error: questionsError } = useListGameQuestions(gameId, {
-    query: { enabled: !!gameId && !!playerToken, queryKey: getListGameQuestionsQueryKey(gameId), refetchInterval: 10000 },
+    query: { enabled: !!gameId && !!playerToken && !isCardDraw, queryKey: getListGameQuestionsQueryKey(gameId), refetchInterval: 10000 },
     request: playerRequest,
   });
   const { data: myAnswers } = useListUserAnswers(gameId, userId, {
-    query: { enabled: !!gameId && !!userId && !!playerToken, queryKey: getListUserAnswersQueryKey(gameId, userId), refetchInterval: 5000 },
+    query: { enabled: !!gameId && !!userId && !!playerToken && !isCardDraw, queryKey: getListUserAnswersQueryKey(gameId, userId), refetchInterval: 5000 },
     request: playerRequest,
   });
   const submitAnswer = useSubmitAnswer({ request: playerRequest });
@@ -847,13 +852,22 @@ export default function GamePlayScreen() {
   const loadErrorStatus =
     getErrorStatus(gameError) ?? getErrorStatus(questionsError) ?? (noPlayerSession ? 401 : null);
 
-  useGameSocket(gameId || null, {
+  const onGameEnded = () => {
+    setTimeout(() => router.replace(`/results/${gameId}`), 1000);
+  };
+
+  useGameSocket(isCardDraw ? null : gameId || null, {
     onAnswerSubmitted: () => {
       queryClient.invalidateQueries({ queryKey: getListGameParticipantsQueryKey(gameId) });
     },
-    onGameEnded: () => {
-      setTimeout(() => router.replace(`/results/${gameId}`), 1000);
+    onGameEnded,
+    onPlayerKicked: (p) => {
+      if (p.userId === userId) setKicked(true);
     },
+  });
+
+  const cardDraw = useCardDrawPlayerSync(isCardDraw && playerToken ? gameId || null : null, {
+    onGameEnded,
     onPlayerKicked: (p) => {
       if (p.userId === userId) setKicked(true);
     },
@@ -1004,10 +1018,29 @@ export default function GamePlayScreen() {
     if (canGoForward) setView(viewIndex + 1);
   };
 
+  // Card Draw: the card in play, answered with this screen's own controls.
+  // The round id stands in for a question id, and keys each control, so a new
+  // card starts with a fresh, empty control.
+  const renderCardDrawInput = (round: CardDrawPlayerRound, onAnswer: (answer: string) => void, disabled: boolean) => {
+    if (!round.question) return null;
+    const q = { ...round.question, id: round.roundId, gameId } as unknown as Question;
+    switch (round.question.questionType) {
+      case 'multiple_choice':
+        return <MultipleChoiceQ key={round.roundId} question={q} onSubmit={onAnswer} disabled={disabled} lockedAnswer={null} feedback={null} />;
+      case 'ordering':
+        return <OrderingQ key={round.roundId} question={q} onSubmit={onAnswer} disabled={disabled} lockedAnswer={null} />;
+      case 'write_in':
+        return <WriteInQ key={round.roundId} onSubmit={onAnswer} disabled={disabled} lockedAnswer={null} />;
+      default:
+        return null;
+    }
+  };
+  const cardDrawImageUrl = getSafeImageUrl(cardDraw.snapshot?.round?.question?.imageUrl);
+
   const topPad = Platform.OS === 'web' ? 67 : insets.top;
   const botPad = Platform.OS === 'web' ? 34 : insets.bottom;
 
-  if (hasLoadError || (!current && answeredCount === 0 && total === 0)) {
+  if (hasLoadError || (!isCardDraw && !current && answeredCount === 0 && total === 0)) {
     // B3: 401 is handled by the sign-out effect above (the spinner shows in the
     // meantime while the redirect fires); 403/404/other load failures get an
     // error card. A genuine loading / no-questions-yet state keeps the spinner.
@@ -1048,6 +1081,8 @@ export default function GamePlayScreen() {
           ) : (
             <>
               <ActivityIndicator size="large" color={colors.primary} />
+              {/* Until the game has loaded it is not known whether it has questions of its own. */}
+              {!!game && (
               <View style={{ padding: 24, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,.12)', backgroundColor: 'rgba(255,255,255,.04)', maxWidth: 320, alignItems: 'center', gap: 8 }}>
                 <Text style={{ fontSize: 20, fontWeight: '800', color: colors.foreground, textAlign: 'center', fontFamily: 'Manrope_800ExtraBold' }}>
                   {COPY.gameplay.noQuestionsTitle}
@@ -1056,6 +1091,7 @@ export default function GamePlayScreen() {
                   {COPY.gameplay.noQuestionsBody}
                 </Text>
               </View>
+              )}
             </>
           )}
         </View>
@@ -1093,9 +1129,11 @@ export default function GamePlayScreen() {
             <Text style={[styles.gameHeaderTitle, { color: colors.foreground }]} numberOfLines={1}>
               {game?.topic ?? '…'}
             </Text>
+            {!isCardDraw && (
             <Text style={[styles.gameHeaderMeta, { color: colors.mutedForeground }]}>
               {answeredCount}/{total} · {myScore} {COPY.gameplay.scorePtsSuffix}
             </Text>
+            )}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <TouchableOpacity
@@ -1111,6 +1149,7 @@ export default function GamePlayScreen() {
             </TouchableOpacity>
           </View>
         </View>
+        {!isCardDraw && (
         <View style={styles.progressPill}>
           <LinearGradient
             colors={['#ff0080', '#ffe500']}
@@ -1119,6 +1158,7 @@ export default function GamePlayScreen() {
             style={[styles.progressFill, { width: `${total > 0 ? (answeredCount / total) * 100 : 0}%` as unknown as number }]}
           />
         </View>
+        )}
       </View>
 
       {/* Skip confirmation modal */}
@@ -1216,7 +1256,14 @@ export default function GamePlayScreen() {
             </Text>
           </View>
         )}
-        {!current ? (
+        {isCardDraw ? (
+          <CardDrawPlayer
+            sync={cardDraw}
+            gameStatus={game?.status}
+            image={cardDrawImageUrl ? <FittedImage uri={cardDrawImageUrl} style={{ borderRadius: 14 }} /> : null}
+            renderInput={renderCardDrawInput}
+          />
+        ) : !current ? (
           /* No questions yet — the game hasn't started. */
           <View style={styles.doneState}>
             <Ionicons name="time-outline" size={64} color={colors.secondary} />

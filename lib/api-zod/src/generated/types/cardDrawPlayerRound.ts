@@ -6,10 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CardDrawCardKind } from './cardDrawCardKind';
+import type { CardDrawPlayerResult } from './cardDrawPlayerResult';
 import type { CardDrawQuestion } from './cardDrawQuestion';
 
 /**
- * The active round as one player sees it. Their own submission only; no points, correctness or other players' answers.
+ * The active round as one player sees it. Their own submission only, and after the host reveals the card their own award and total; never the official answer or other players' answers.
  */
 export interface CardDrawPlayerRound {
   roundId: number;
@@ -19,4 +20,5 @@ export interface CardDrawPlayerRound {
   question: CardDrawQuestion | null;
   /** @nullable */
   submittedAnswer: string | null;
+  result: CardDrawPlayerResult | null;
 }

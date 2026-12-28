@@ -25,6 +25,10 @@ import { ImportOpenTdbDialog } from "@/components/admin/ImportOpenTdbDialog";
 import { GenerateQuestionsDialog } from "@/components/admin/GenerateQuestionsDialog";
 import { RunModeScreen, type RunMode } from "@/components/RunModeScreen";
 import { JoinCodeScreen } from "@/components/JoinCodeScreen";
+import { CardDrawDeckPanel } from "@/components/admin/CardDrawDeckPanel";
+import { CardDrawLobby } from "@/components/admin/CardDrawLobby";
+import { CardDrawHostScreen } from "@/components/admin/CardDrawHostScreen";
+import { setCardDrawEnabled, useCardDrawAvailability } from "@/lib/cardDrawSetupApi";
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from "@/components/OpenTdbQuestionMixSelector";
 import {
   QuestionSpecialistEditors,
@@ -1399,12 +1403,13 @@ return (
 // ─── QuestionManager──────────────────────────────────────────────────────────
 
 
-function QuestionManager({ game, autoOpenAdd, onAutoOpened }: { game: Game; autoOpenAdd?: boolean; onAutoOpened?: () => void }) {
+function QuestionManager({ game, autoOpenAdd, onAutoOpened, onWentLive }: { game: Game; autoOpenAdd?: boolean; onAutoOpened?: () => void; onWentLive?: (gameId: number) => void }) {
     const { toast } = useToast();
 const queryClient = useQueryClient();
 const [dialogOpen, setDialogOpen] = useState(false);
 const [editing, setEditing] = useState<Question | null>(null);
 const [localOrder, setLocalOrder] = useState<Question[]>([]);
+const [cardDrawLobbyOpen, setCardDrawLobbyOpen] = useState(false);
 
 // A quiz the host chose to write from scratch opens straight on a blank question.
 useEffect(() => {
@@ -1517,6 +1522,18 @@ return (
       onClose={() => setImportOpen(false)}
       onImported={() => { invalidate(); }}
      />
+     <CardDrawDeckPanel
+      game={game}
+      refreshKey={(questions ?? []).map((q) => `${q.id}:${q.questionType}`).join(",")}
+      onOpenLobby={() => setCardDrawLobbyOpen(true)}
+     />
+     {cardDrawLobbyOpen && (
+      <CardDrawLobby
+       gameId={game.id}
+       onClose={() => setCardDrawLobbyOpen(false)}
+       onStarted={() => { setCardDrawLobbyOpen(false); toast({ title: COPY.admin.nowLive(game.topic) }); onWentLive?.(game.id); }}
+      />
+     )}
      {/* Header */}
      <div className="flex items-center justify-between gap-3 flex-wrap">
    <div>
@@ -1715,6 +1732,10 @@ const [runModeChosen, setRunModeChosen] = useState(false);
 const [joinCodeChosen, setJoinCodeChosen] = useState(false);
 const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
 const [joinTitleError, setJoinTitleError] = useState<string | null>(null);
+// Card Draw opt-in. Offered only while Card Draw setup is switched on.
+const cardDrawAvailability = useCardDrawAvailability();
+const [cardDraw, setCardDraw] = useState(false);
+const cardDrawSynced = useRef<{ gameId: number; enabled: boolean } | null>(null);
 
 const [upgradeLimitMsg, setUpgradeLimitMsg] = useState<string | null>(null);
 const { toast } = useToast();
@@ -1784,6 +1805,12 @@ const handleSubmit = async (e: React.FormEvent) => {
 
   // Write-your-own quiz: no import or AI call — open the editor on a blank question.
   if (isManual) {
+   // This path goes straight to the editor, so the Card Draw choice is saved here.
+   if (cardDraw && cardDrawAvailability.setup) {
+    await setCardDrawEnabled(game.id, true)
+     .catch(() => toast({ variant: "destructive", title: COPY.cardDrawSetup.enableFailed }));
+    queryClient.invalidateQueries({ queryKey: getListGamesQueryKey() });
+   }
    setWorking(false);
    onCreated(game, { addQuestion: true });
    return;
@@ -1910,8 +1937,25 @@ const handleRetryGeneration = async () => {
 };
 
 
+// Keep the game in step with the Card Draw choice made on the run-mode
+// screen, from the moment the game exists.
+useEffect(() => {
+ if (!created || !cardDrawAvailability.setup) return;
+ const synced = cardDrawSynced.current?.gameId === created.id ? cardDrawSynced.current.enabled : false;
+ if (synced === cardDraw) return;
+ cardDrawSynced.current = { gameId: created.id, enabled: cardDraw };
+ setCardDrawEnabled(created.id, cardDraw)
+  .then(() => queryClient.invalidateQueries({ queryKey: getListGamesQueryKey() }))
+  .catch(() => {
+   cardDrawSynced.current = { gameId: created.id, enabled: !cardDraw };
+   setCardDraw(!cardDraw);
+   toast({ variant: "destructive", title: COPY.cardDrawSetup.enableFailed });
+  });
+}, [created?.id, cardDraw, cardDrawAvailability.setup]); // eslint-disable-line react-hooks/exhaustive-deps
+
 const handleReset = () => {
  setCreated(null);
+ setCardDraw(false);
  setImportedCount(null);
  setImportError(null);
  setImportSource(null);
@@ -1931,6 +1975,13 @@ if (!runModeChosen) {
        value={runMode}
        onSelect={setRunMode}
        onBack={onExit}
+       cardDraw={cardDrawAvailability.setup
+         ? {
+             value: cardDraw,
+             // Card Draw is Host only.
+             onChange: (value) => { setCardDraw(value); if (value) setRunMode("hostOnly"); },
+           }
+         : undefined}
        onContinue={() => {
          setPlayAlong(runMode === "hostPlay");
          setRunModeChosen(true);
@@ -2027,10 +2078,10 @@ if (created && importedCount !== null && !working) {
            </span>
            <div className="min-w-0 flex-1">
              <p className="text-[15px] font-bold text-white">
-               {playAlong ? COPY.runMode.hostPlayLabel : COPY.runMode.hostOnlyLabel}
+               {cardDraw ? COPY.cardDrawSetup.optInLabel : playAlong ? COPY.runMode.hostPlayLabel : COPY.runMode.hostOnlyLabel}
              </p>
              <p className="text-[13px] text-[#9aa3b2]">
-               {playAlong ? COPY.readyToGoLive.hostPlayDesc : COPY.readyToGoLive.hostOnlyDesc}
+               {cardDraw ? COPY.cardDrawSetup.readyDesc : playAlong ? COPY.readyToGoLive.hostPlayDesc : COPY.readyToGoLive.hostOnlyDesc}
              </p>
            </div>
            <button
@@ -2042,6 +2093,18 @@ if (created && importedCount !== null && !working) {
            </button>
          </div>
        </div>
+       {cardDraw ? (
+       // A Card Draw game is started from its lobby, once its cards have numbers.
+       <div className="mt-7 flex">
+        <button
+          type="button"
+          className="flex-1 rounded-[14px] bg-[#f5138c] py-[14px] text-[15px] font-bold text-white transition hover:bg-[#ff2a9c]"
+          onClick={() => onCreated(created)}
+        >
+          {COPY.cardDrawSetup.setUpCardsBtn}
+        </button>
+       </div>
+       ) : (
        <div className="mt-7 flex gap-[14px]">
         <button
           type="button"
@@ -2067,6 +2130,7 @@ if (created && importedCount !== null && !working) {
             : <><Play className="h-4 w-4 fill-current" />{COPY.readyToGoLive.goLiveBtn}</>}
         </button>
        </div>
+       )}
       </div>
      </motion.div>
     );
@@ -2256,11 +2320,14 @@ function QuestionsSection({
  preferGameId,
  autoAddGameId,
  onAutoAddHandled,
+ onWentLive,
 }: {
  games: Game[];
  preferGameId?: number;
  autoAddGameId?: number | null;
  onAutoAddHandled?: () => void;
+ /** A Card Draw game was started from its lobby. */
+ onWentLive?: (gameId: number) => void;
 }) {
  // Show waiting AND active (live) games — completed games have locked question sets.
  const editableGames = games.filter((g) => g.status === "waiting" || g.status === "active");
@@ -2332,7 +2399,7 @@ function QuestionsSection({
 
 
               {selectedGame ? (
-               <QuestionManager game={selectedGame} autoOpenAdd={autoAddGameId === selectedGame.id} onAutoOpened={onAutoAddHandled} />
+               <QuestionManager game={selectedGame} autoOpenAdd={autoAddGameId === selectedGame.id} onAutoOpened={onAutoAddHandled} onWentLive={onWentLive} />
               ):(
                <p className="text-sm text-muted-foreground">{COPY.build.selectGameHint}</p>
               )}
@@ -4055,6 +4122,7 @@ function GamesView({
   const [nameError, setNameError] = useState("");
   const [confirmStartGame, setConfirmStartGame] = useState<Game | null>(null);
   const [playAlong, setPlayAlong] = useState(false);
+  const [cardDrawLobbyGame, setCardDrawLobbyGame] = useState<Game | null>(null);
 
   const startEditCode = (game: Game) => {
     setEditingCodeId(game.id);
@@ -4145,6 +4213,11 @@ function GamesView({
   };
 
   const handleGoLive = (game: Game) => {
+    // A Card Draw game is Host only and is started from its lobby.
+    if (game.playMode === "card_draw") {
+      setCardDrawLobbyGame(game);
+      return;
+    }
     setConfirmStartGame(game);
     setPlayAlong(false);
   };
@@ -4400,6 +4473,20 @@ function GamesView({
         })}
       </div>
 
+      {cardDrawLobbyGame && (
+        <CardDrawLobby
+          gameId={cardDrawLobbyGame.id}
+          onClose={() => setCardDrawLobbyGame(null)}
+          onStarted={() => {
+            const game = cardDrawLobbyGame;
+            setCardDrawLobbyGame(null);
+            invalidate();
+            toast({ title: COPY.admin.nowLive(game.topic) });
+            onNavigate("live", game.id);
+          }}
+        />
+      )}
+
       {/* ── Ready to go live? dialog ── */}
       {confirmStartGame && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -4500,7 +4587,7 @@ function BuildQuizView({
           />
         )}
         {subTab === "questions" && (
-          <QuestionsSection games={games} preferGameId={preferGameId} autoAddGameId={autoAddGameId} onAutoAddHandled={() => setAutoAddGameId(null)} />
+          <QuestionsSection games={games} preferGameId={preferGameId} autoAddGameId={autoAddGameId} onAutoAddHandled={() => setAutoAddGameId(null)} onWentLive={(gameId) => onNavigate("live", gameId)} />
         )}
         {subTab === "review" && (
           <ReviewSection games={games} />
@@ -4847,6 +4934,23 @@ function NewResultsSection({ games, preferredGameId }: { games: Game[]; preferre
 
 
 
+// Which live Card Draw game this tab had open, kept for the life of the tab.
+const CARD_DRAW_LIVE_GAME_KEY = "qt.cardDrawLiveGame";
+function rememberCardDrawLiveGame(gameId: number): void {
+  try { sessionStorage.setItem(CARD_DRAW_LIVE_GAME_KEY, String(gameId)); } catch { /* private mode: nothing to remember */ }
+}
+function forgetCardDrawLiveGame(): void {
+  try { sessionStorage.removeItem(CARD_DRAW_LIVE_GAME_KEY); } catch { /* nothing was remembered */ }
+}
+function rememberedCardDrawLiveGame(): number | null {
+  try {
+    const id = Number(sessionStorage.getItem(CARD_DRAW_LIVE_GAME_KEY));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 function NewAdminDashboard() {
   const { logout } = useAuth();
   const [, setLocation] = useLocation();
@@ -4870,6 +4974,8 @@ function NewAdminDashboard() {
     games.find((g) => g.status === "active");
 
   const navigate = (s: Section, gameId?: number) => {
+    // Leaving the live screen on purpose: a reload should not go back to it.
+    if (s !== "live") forgetCardDrawLiveGame();
     setSection(s);
     if (gameId !== undefined) {
       setPreferredGameId(gameId);
@@ -4881,6 +4987,22 @@ function NewAdminDashboard() {
     }
     setSidebarOpen(false);
   };
+
+  // A reload of the shared Card Draw screen comes back to it, on the card
+  // that is in play: the room is looking at that screen. The card and every
+  // total are the server's; only which game was open is remembered here.
+  const cardDrawRestoreTried = useRef(false);
+  useEffect(() => {
+    if (cardDrawRestoreTried.current || games.length === 0) return;
+    cardDrawRestoreTried.current = true;
+    const remembered = rememberedCardDrawLiveGame();
+    if (remembered !== null && games.some((g) => g.id === remembered && g.status === "active" && g.playMode === "card_draw")) {
+      navigate("live", remembered);
+    }
+  }, [games]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (section === "live" && activeGame?.playMode === "card_draw") rememberCardDrawLiveGame(activeGame.id);
+  }, [section, activeGame?.id, activeGame?.playMode]);
 
   const updateGame = useUpdateGame();
   const queryClient = useQueryClient();
@@ -4914,7 +5036,12 @@ function NewAdminDashboard() {
   const renderSection = () => {
     switch (section) {
       case "games": return <GamesView games={games} onNavigate={navigate} />;
-      case "live": return <LiveGameView activeGame={activeGame} endGame={endGame} onGameEnded={(id) => navigate("results", id)} />;
+      case "live":
+        // A Card Draw game is run from its own screen, which follows the
+        // server's round: one numbered card at a time.
+        return activeGame?.playMode === "card_draw"
+          ? <CardDrawHostScreen key={activeGame.id} game={activeGame} onFinished={(id) => navigate("results", id)} />
+          : <LiveGameView activeGame={activeGame} endGame={endGame} onGameEnded={(id) => navigate("results", id)} />;
       case "build": return <BuildQuizView key={buildResetKey} games={games} preferGameId={preferredGameId} onNavigate={navigate} />;
       case "results": return <NewResultsSection games={games} preferredGameId={preferredGameId} />;
       case "rooms": return <AdminSettings />;

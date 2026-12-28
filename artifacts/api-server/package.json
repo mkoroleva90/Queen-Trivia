@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
+    "dev:card-draw": "export NODE_ENV=development CARD_DRAW_SETUP_ENABLED=true CARD_DRAW_LAUNCH_ENABLED=true && pnpm run build && pnpm run start",
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --experimental-strip-types --test src/lib/grading.test.ts src/lib/cardDraw.test.ts src/lib/promptInjection.test.ts src/lib/ssoVerify.test.ts src/services/geminiApi.test.ts src/services/opentdbSupplement.test.ts",
-    "test:integration": "node --experimental-strip-types --test --test-concurrency=1 src/routes/app.test.ts src/routes/authRateLimit.test.ts src/routes/play.test.ts src/routes/cardDraw.test.ts src/routes/cardDrawReveal.test.ts src/routes/cardDrawSync.test.ts src/routes/reports.test.ts src/routes/stats.test.ts src/routes/answerConfidentiality.test.ts src/routes/emailAuth.test.ts src/routes/sessionSecurity.test.ts src/routes/gameAccessCodeRelease.test.ts src/lib/socket.test.ts src/lib/usageLimits.test.ts",
-    "test:all": "pnpm run test && pnpm run build && pnpm run test:integration"
+    "test:integration": "node --experimental-strip-types --test --test-concurrency=1 src/routes/app.test.ts src/routes/authRateLimit.test.ts src/routes/play.test.ts src/routes/cardDraw.test.ts src/routes/cardDrawReveal.test.ts src/routes/cardDrawSync.test.ts src/routes/cardDrawSetup.test.ts src/routes/cardDrawPlayer.test.ts src/routes/cardDrawHost.test.ts src/routes/reports.test.ts src/routes/stats.test.ts src/routes/answerConfidentiality.test.ts src/routes/emailAuth.test.ts src/routes/sessionSecurity.test.ts src/routes/gameAccessCodeRelease.test.ts src/lib/socket.test.ts src/lib/usageLimits.test.ts",
+    "test:all": "pnpm run test && pnpm run build && pnpm run test:integration",
+    "seed:card-draw-local": "node --experimental-strip-types scripts/seedCardDrawLocal.ts"
   },
   "dependencies": {
     "@socket.io/postgres-adapter": "0.5.0",

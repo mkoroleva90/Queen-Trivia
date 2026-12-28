@@ -25,6 +25,7 @@ export default function AdminLayout() {
       <Stack.Screen name="index" />
       <Stack.Screen name="account" />
       <Stack.Screen name="[gameId]" />
+      <Stack.Screen name="card-draw/[gameId]" />
       <Stack.Screen name="live/[gameId]" />
       <Stack.Screen name="results/[gameId]" />
     </Stack>

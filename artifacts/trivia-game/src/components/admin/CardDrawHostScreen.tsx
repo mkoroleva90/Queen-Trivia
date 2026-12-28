@@ -1,0 +1,417 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { Check, Hourglass, Loader2, Lock, WifiOff, X } from "lucide-react";
+import { COPY } from "@workspace/copy";
+import { getListGamesQueryKey, type CardDrawHostView, type Game } from "@workspace/api-client-react";
+import { cardDrawGridColumns, cardDrawHostErrorMessage, cardDrawHostScreen, describeCardDrawAnswer } from "@workspace/card-draw-sync";
+import { formatCardNumber } from "@workspace/card-draw-setup";
+import { useCardDrawHostSync } from "@/hooks/useCardDrawSync";
+import { getSafeImageUrl } from "@/pages/GamePlay";
+import {
+  drawNextCardDrawCard,
+  finishCardDrawGame,
+  lockCardDrawRound,
+  openCardDrawCard,
+  revealCardDrawRound,
+} from "@/lib/cardDrawHostApi";
+
+/** The fewer numbers on a row, the larger each one is drawn. */
+const NUMBER_SIZE = { 3: "text-6xl sm:text-7xl", 4: "text-5xl sm:text-6xl", 5: "text-4xl sm:text-5xl" } as const;
+
+type Props = {
+  game: Game;
+  /** Called once the game is over, from this screen or any other. */
+  onFinished: (gameId: number) => void;
+};
+
+const PANEL = "bg-[#0f1724] border border-[#1b2740] rounded-2xl";
+const PRIMARY_BTN =
+  "w-full rounded-2xl bg-[#ff0080] px-6 py-4 text-lg font-extrabold uppercase tracking-wider text-white transition hover:brightness-110 disabled:opacity-50";
+
+/**
+ * The host's shared screen for a live Card Draw game: the numbers to draw
+ * from, the card in play with who has answered, then the results board.
+ * Everything shown comes from the server's round, so a reload lands on the
+ * same card and the same totals. It never shows what a player sent before
+ * the reveal, and never the official answer.
+ * The mobile twin is artifacts/mobile/components/admin/CardDrawHostScreen.tsx.
+ */
+export function CardDrawHostScreen({ game, onFinished }: Props) {
+  const queryClient = useQueryClient();
+  const finishedRef = useRef(false);
+  const finished = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    queryClient.invalidateQueries({ queryKey: getListGamesQueryKey() });
+    onFinished(game.id);
+  };
+
+  const { snapshot, connected, refresh, ingest } = useCardDrawHostSync(game.id, { onGameEnded: finished });
+  const screen = cardDrawHostScreen(snapshot);
+  const columns = cardDrawGridColumns(screen.cards.length);
+  const round = snapshot?.round ?? null;
+  const roundId = round?.roundId ?? null;
+
+  // One action at a time: a second tap does nothing until the first is answered.
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<"lock" | "finish" | null>(null);
+  // Only say "reconnecting" once there has been a connection to lose.
+  const wasConnected = useRef(false);
+  if (connected) wasConnected.current = true;
+
+  // A question asked about one card does not carry over to the next.
+  useEffect(() => {
+    setConfirm(null);
+  }, [roundId, screen.stage]);
+
+  const failed = (err: unknown) => {
+    setError(cardDrawHostErrorMessage(err) ?? COPY.cardDrawHost.actionFailed);
+    // Whatever happened, show what the server now holds.
+    void refresh();
+  };
+
+  const act = (action: () => Promise<CardDrawHostView>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setConfirm(null);
+    action()
+      .then((view) => { ingest(view); })
+      .catch(failed)
+      .finally(() => setBusy(false));
+  };
+
+  const finish = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setConfirm(null);
+    finishCardDrawGame(game.id, screen.unplayedCards > 0)
+      .then(finished)
+      .catch(failed)
+      .finally(() => setBusy(false));
+  };
+
+  const lock = () => {
+    if (roundId === null) return;
+    act(() => lockCardDrawRound(game.id, roundId));
+  };
+
+  const cardLabel = screen.cardNumber === null ? "" : formatCardNumber(screen.cardNumber);
+  const canFinish = screen.stage === "draw" || screen.stage === "revealed";
+  const imageUrl = getSafeImageUrl(round?.question?.imageUrl);
+  const options = round?.question?.options as { choices?: string[]; items?: string[] } | null | undefined;
+  const listed = round?.question?.questionType === "ordering" ? options?.items : options?.choices;
+
+  // ── The card in play: its number and prompt ──
+  const prompt = round && (
+    <div className={`${PANEL} p-6 sm:p-8 space-y-5`}>
+      <span className="inline-block rounded-xl border border-[#ffe500]/30 bg-[#ffe500]/10 px-4 py-2 text-2xl font-black tabular-nums tracking-wider text-[#ffe500]">
+        {COPY.cardDrawPlay.cardLabel(cardLabel)}
+      </span>
+      {round.question && (
+        <h2 className="break-words text-3xl font-extrabold leading-tight text-[#eef2f8] sm:text-4xl">
+          {round.question.questionText}
+        </h2>
+      )}
+      {imageUrl && (
+        <div className="overflow-hidden rounded-xl border border-[#1b2740] bg-[#0a1019]">
+          <img src={imageUrl} alt="" className="max-h-72 w-full object-contain" />
+        </div>
+      )}
+      {screen.stage !== "revealed" && listed && listed.length > 0 && (
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {listed.map((item) => (
+            <li key={item} className="break-words rounded-xl border border-[#1b2740] bg-[#0a1019] px-4 py-3 text-lg font-semibold text-[#eef2f8]">
+              {item}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+
+  // ── Who has answered: names and a count, never what they sent ──
+  const answers = (
+    <div className={`${PANEL} p-5 space-y-4`}>
+      <p className="text-3xl font-black tabular-nums text-[#eef2f8]" role="status" data-testid="card-draw-answered">
+        {COPY.cardDrawHost.answered(screen.answeredCount, screen.playerCount)}
+      </p>
+      {screen.players.length === 0 ? (
+        <p className="text-sm text-[#9aa6bc]">{COPY.cardDrawHost.noPlayers}</p>
+      ) : (
+        <ul className="space-y-2">
+          {screen.players.map((player) => (
+            <li key={player.userId} className="flex items-center gap-3 rounded-xl border border-[#1b2740] bg-[#0a1019] px-4 py-2.5">
+              {player.answered
+                ? <Check className="h-5 w-5 shrink-0 text-[#35d07f]" />
+                : <Hourglass className="h-5 w-5 shrink-0 text-[#66728a]" />}
+              <span className="min-w-0 flex-1 truncate text-lg font-semibold text-[#eef2f8]">{player.userName}</span>
+              <span className={`shrink-0 text-xs font-bold uppercase tracking-wider ${player.answered ? "text-[#35d07f]" : "text-[#66728a]"}`}>
+                {player.answered
+                  ? COPY.cardDrawHost.answeredTag
+                  : screen.stage === "locked" ? COPY.cardDrawHost.noAnswerTag : COPY.cardDrawHost.waitingTag}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+
+  // ── Totals, as they stood after the last reveal ──
+  const standings = snapshot && snapshot.standings.length > 0 && (
+    <div className={`${PANEL} p-5 space-y-3`}>
+      <p className="text-xs font-bold uppercase tracking-[.2em] text-[#66728a]">{COPY.cardDrawHost.standingsTitle}</p>
+      <ol className="space-y-1.5">
+        {snapshot.standings.map((standing) => (
+          <li key={standing.userId} className="flex items-center gap-3 text-[#eef2f8]">
+            <span className="w-7 shrink-0 text-center text-sm font-bold tabular-nums text-[#9aa6bc]">{standing.rank}</span>
+            <span className="min-w-0 flex-1 truncate text-base font-semibold">{standing.userName}</span>
+            <span className="shrink-0 text-base font-bold tabular-nums text-[#ffe500]">{COPY.cardDrawHost.points(standing.totalPoints)}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+
+  let body: ReactNode = null;
+  switch (screen.stage) {
+    case "loading":
+      body = (
+        <div className="flex items-center justify-center gap-2 py-24 text-[#9aa6bc]" role="status">
+          <Loader2 className="h-5 w-5 animate-spin" /> {COPY.common.loading}
+        </div>
+      );
+      break;
+
+    case "draw":
+      body = (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <div className={`${PANEL} p-6 sm:p-8 space-y-5`}>
+            <div>
+              <h2 className="text-3xl font-extrabold text-[#eef2f8]">
+                {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedTitle : COPY.cardDrawHost.drawTitle}
+              </h2>
+              <p className="mt-1 text-base text-[#9aa6bc]">
+                {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedBody : COPY.cardDrawHost.drawBody}
+              </p>
+            </div>
+            <div
+              className="grid gap-3"
+              style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+              data-testid="card-draw-grid"
+            >
+              {screen.cards.map((card) => {
+                const label = formatCardNumber(card.cardNumber);
+                return (
+                  <button
+                    key={card.cardNumber}
+                    type="button"
+                    disabled={card.played || busy}
+                    onClick={() => act(() => openCardDrawCard(game.id, card.cardNumber))}
+                    aria-label={card.played ? COPY.cardDrawHost.playedCardLabel(label) : COPY.cardDrawHost.openCardLabel(label)}
+                    className={
+                      card.played
+                        ? "flex aspect-square flex-col items-center justify-center rounded-2xl border border-[#1b2740] bg-[#0a1019] text-[#3b475c]"
+                        : "flex aspect-square flex-col items-center justify-center rounded-2xl border-2 border-[#ff0080]/60 bg-[#ff0080]/10 text-white transition hover:bg-[#ff0080]/25 disabled:opacity-60"
+                    }
+                  >
+                    <span className={`${NUMBER_SIZE[columns]} font-black tabular-nums ${card.played ? "line-through" : ""}`}>{label}</span>
+                    {card.played && (
+                      <span className="mt-1 text-[10px] font-bold uppercase tracking-[.18em]">{COPY.cardDrawHost.playedTag}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {standings}
+        </div>
+      );
+      break;
+
+    case "open":
+    case "locked":
+      body = (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+          {prompt}
+          <div className="space-y-4">
+            {screen.stage === "locked" && (
+              <div className={`${PANEL} p-5 space-y-1`} role="status">
+                <p className="flex items-center gap-2 text-xl font-extrabold text-[#ffe500]">
+                  <Lock className="h-5 w-5" /> {COPY.cardDrawHost.lockedTitle}
+                </p>
+                <p className="text-sm text-[#9aa6bc]">{COPY.cardDrawHost.lockedBody}</p>
+              </div>
+            )}
+            {answers}
+            {screen.stage === "open" ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => (screen.missingCount > 0 ? setConfirm("lock") : lock())}
+                className={PRIMARY_BTN}
+              >
+                {COPY.cardDrawHost.lockBtn}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => roundId !== null && act(() => revealCardDrawRound(game.id, roundId))}
+                className={PRIMARY_BTN}
+              >
+                {COPY.cardDrawHost.revealBtn}
+              </button>
+            )}
+          </div>
+        </div>
+      );
+      break;
+
+    case "revealed":
+      body = (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+          {prompt}
+          <div className="space-y-4">
+            <div className={`${PANEL} p-5 space-y-3`}>
+              <p className="text-xs font-bold uppercase tracking-[.2em] text-[#66728a]">{COPY.cardDrawHost.boardTitle}</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left" data-testid="card-draw-board">
+                  <thead>
+                    <tr className="text-[11px] font-bold uppercase tracking-wider text-[#66728a]">
+                      <th className="py-2 pr-3">{COPY.cardDrawHost.colRank}</th>
+                      <th className="py-2 pr-3">{COPY.cardDrawHost.colPlayer}</th>
+                      <th className="py-2 pr-3">{COPY.cardDrawHost.colAnswer}</th>
+                      <th className="py-2 pr-3 text-right">{COPY.cardDrawHost.colCard}</th>
+                      <th className="py-2 text-right">{COPY.cardDrawHost.colTotal}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(screen.board ?? []).map((row) => {
+                      const shown = describeCardDrawAnswer(row.answer, round?.question?.questionType);
+                      return (
+                        <tr key={row.userId} className="border-t border-[#1b2740] align-top text-[#eef2f8]">
+                          <td className="py-3 pr-3 text-xl font-black tabular-nums text-[#9aa6bc]">{row.rank}</td>
+                          <td className="py-3 pr-3 text-lg font-bold">{row.userName}</td>
+                          <td className={`py-3 pr-3 text-base ${shown.kind === "none" ? "text-[#66728a]" : ""}`}>
+                            {shown.kind === "list"
+                              ? shown.items.join(" → ")
+                              : shown.kind === "text" ? shown.text : COPY.cardDrawHost.noAnswer}
+                          </td>
+                          <td className={`py-3 pr-3 text-right text-xl font-black tabular-nums ${row.points > 0 ? "text-[#35d07f]" : "text-[#66728a]"}`}>
+                            {COPY.cardDrawHost.pointChange(row.points)}
+                          </td>
+                          <td className="py-3 text-right text-xl font-black tabular-nums text-[#ffe500]">{row.totalPoints}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-xs text-[#66728a]">{COPY.cardDrawHost.keyNote}</p>
+            </div>
+            <button
+              type="button"
+              disabled={busy || roundId === null}
+              onClick={() => roundId !== null && act(() => drawNextCardDrawCard(game.id, roundId))}
+              className={PRIMARY_BTN}
+            >
+              {COPY.cardDrawHost.drawNextBtn}
+            </button>
+          </div>
+        </div>
+      );
+      break;
+  }
+
+  // Drawn on the page itself, so it covers the whole screen whatever holds this one.
+  const dialog = confirm && createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060d17]/90 p-4 backdrop-blur-sm">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="card-draw-confirm-title" className="w-full max-w-md space-y-4 rounded-2xl border border-[#1b2740] bg-[#0f1724] p-6">
+        <p id="card-draw-confirm-title" className="text-xl font-extrabold text-[#eef2f8]">
+          {confirm === "lock" ? COPY.cardDrawHost.lockWarnTitle(screen.missingCount) : COPY.cardDrawHost.finishTitle}
+        </p>
+        <p className="text-base leading-relaxed text-[#9aa6bc]">
+          {confirm === "lock"
+            ? COPY.cardDrawHost.lockWarnBody
+            : screen.unplayedCards > 0
+              ? COPY.cardDrawHost.finishEarlyBody(screen.unplayedCards)
+              : COPY.cardDrawHost.finishBody}
+        </p>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={() => setConfirm(null)}
+            className="flex-1 rounded-xl border border-[#1b2740] py-3 text-base font-semibold text-[#9aa6bc] transition hover:brightness-110"
+          >
+            {confirm === "lock" ? COPY.cardDrawHost.lockCancelBtn : COPY.cardDrawHost.finishCancelBtn}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={confirm === "lock" ? lock : finish}
+            className="flex-1 rounded-xl bg-[#ff0080] py-3 text-base font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+          >
+            {confirm === "lock" ? COPY.cardDrawHost.lockConfirmBtn : COPY.cardDrawHost.finishConfirmBtn}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+
+  return (
+    // The extra padding clears the console's fixed bars on a tablet held upright.
+    <div className="space-y-5 animate-in fade-in duration-300 md:pt-6 md:pb-10 lg:pt-0 lg:pb-0" data-card-draw-host-stage={screen.stage}>
+      {dialog}
+
+      {/* ── Topbar: LIVE badge · title · room code · finish ── */}
+      <div className="flex flex-wrap items-center gap-3 border-b border-[#16223a] pb-4">
+        <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#ff0080]/40 bg-[#ff0080]/15 px-2.5 py-1">
+          <span className="h-[7px] w-[7px] animate-pulse rounded-full bg-[#ff0080]" />
+          <span className="text-[9px] font-extrabold tracking-[.16em] text-[#ff5aa8]">{COPY.admin.livePill}</span>
+        </div>
+        <h1 className="min-w-0 truncate text-lg font-extrabold text-[#eef2f8]">{game.topic}</h1>
+        <div className="ml-auto flex items-center gap-3">
+          {game.accessCode && (
+            <span className="flex items-center gap-1.5 rounded-md border border-[#1b2740] bg-[#0a1019] px-2.5 py-1 font-mono text-sm tracking-widest text-[#eef2f8]">
+              <span className="font-sans text-[10px] font-bold uppercase tracking-wider text-[#66728a]">{COPY.cardDrawHost.roomCode}</span>
+              {game.accessCode}
+            </span>
+          )}
+          {canFinish && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirm("finish")}
+              className="rounded-lg border border-[#ff6b6b]/30 bg-[#ff6b6b]/10 px-3.5 py-2 text-xs font-bold text-[#ff6b6b] transition hover:brightness-110 disabled:opacity-50"
+            >
+              {COPY.cardDrawHost.finishBtn}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!connected && wasConnected.current && (
+        <p role="status" className="flex items-center justify-center gap-2 rounded-xl border border-[#ffe500]/25 bg-[#ffe500]/10 py-2 text-sm font-semibold text-[#ffe500]">
+          <WifiOff className="h-4 w-4" /> {COPY.cardDrawHost.reconnecting}
+        </p>
+      )}
+
+      {error && (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-[#ff6b6b]/40 bg-[#ff6b6b]/10 px-4 py-3 text-[#ffb3b3]">
+          <p className="flex-1 text-sm font-semibold">{error}</p>
+          <button type="button" onClick={() => setError(null)} aria-label={COPY.common.close} className="shrink-0 p-0.5 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {body}
+    </div>
+  );
+}

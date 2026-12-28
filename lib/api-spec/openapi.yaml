@@ -1180,10 +1180,17 @@ components:
           type: ["object", "null"]
           additionalProperties: true
         imageUrl: { type: ["string", "null"] }
-    CardDrawPlayerRound:
-      description: The active round as one player sees it. Their own submission only; no points, correctness or other players' answers.
+    CardDrawPlayerResult:
+      description: What one player was awarded for a revealed card, and their own total. Never the official answer or anything about another player.
       type: object
-      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer]
+      required: [points, totalScore]
+      properties:
+        points: { type: integer }
+        totalScore: { type: integer }
+    CardDrawPlayerRound:
+      description: The active round as one player sees it. Their own submission only, and after the host reveals the card their own award and total; never the official answer or other players' answers.
+      type: object
+      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer, result]
       properties:
         roundId: { type: integer }
         roundNumber: { type: integer }
@@ -1195,8 +1202,12 @@ components:
             - $ref: "#/components/schemas/CardDrawQuestion"
             - type: "null"
         submittedAnswer: { type: ["string", "null"] }
+        result:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawPlayerResult"
+            - type: "null"
     CardDrawPlayerView:
-      description: A player's view of a Card Draw game. Identical in shape before and after the reveal.
+      description: A player's view of a Card Draw game. Identical in shape before and after the reveal; the round's result is null until the host reveals the card.
       type: object
       required: [gameId, revision, phase, round]
       properties:
@@ -1299,3 +1310,81 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CardDrawHostStanding"
+    CardDrawAvailability:
+      description: Whether Card Draw can be set up, and whether a Card Draw game can be started, on this server.
+      type: object
+      required: [setup, launch]
+      properties:
+        setup: { type: boolean }
+        launch: { type: boolean }
+    CardDrawDeckCard:
+      description: One physical card. The number printed on it, and the question it holds.
+      type: object
+      required: [cardNumber, questionId]
+      properties:
+        cardNumber: { type: integer }
+        questionId: { type: integer }
+    CardDrawDeckQuestion:
+      description: A question that may be given a card number. Carries no answer key.
+      type: object
+      required: [questionId, questionText, questionType, playable]
+      properties:
+        questionId: { type: integer }
+        questionText: { type: string }
+        questionType: { type: string }
+        playable: { type: boolean }
+    CardDrawDeck:
+      description: A game's Card Draw setup. The questions are listed only while the deck can still be edited.
+      type: object
+      required: [gameId, enabled, editable, maxCards, maxCardNumber, cards, questions]
+      properties:
+        gameId: { type: integer }
+        enabled: { type: boolean }
+        editable: { type: boolean }
+        maxCards: { type: integer }
+        maxCardNumber: { type: integer }
+        cards:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardDrawDeckCard"
+        questions:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardDrawDeckQuestion"
+    CardDrawDeckInput:
+      description: Turns Card Draw on or off for a draft game and replaces its card numbers.
+      type: object
+      required: [enabled, cards]
+      properties:
+        enabled: { type: boolean }
+        cards:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardDrawDeckCard"
+    CardDrawLobbyPlayer:
+      type: object
+      required: [userId, name]
+      properties:
+        userId: { type: integer }
+        name: { type: string }
+    CardDrawLobby:
+      description: The host's lobby for a Card Draw game. Who has joined, and nothing about answers.
+      type: object
+      required: [gameId, topic, status, accessCode, cardNumbers, deckReady, launchAvailable, players]
+      properties:
+        gameId: { type: integer }
+        topic: { type: string }
+        status:
+          type: string
+          enum: [waiting, active, completed]
+        accessCode:
+          type: [string, "null"]
+        cardNumbers:
+          type: array
+          items: { type: integer }
+        deckReady: { type: boolean }
+        launchAvailable: { type: boolean }
+        players:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardDrawLobbyPlayer"

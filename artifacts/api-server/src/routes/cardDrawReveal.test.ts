@@ -429,13 +429,21 @@ describe("Card Draw — reveal, draw next and finish for a table of five", () =>
   });
 
   it("never sends a phone anyone else's response, even after the reveal", async () => {
+    const shared = (await asHost(owner).get(`/api/games/${game.id}/card-draw/host`)).body;
     for (const [player, own] of [[juniper, WRONG_BAKER], [ottoline, ""]] as Array<[Player, string]>) {
       const view = await playerView(player, game);
       assert.equal(view.status, 200, JSON.stringify(view.body));
       assert.equal(view.body.phase, "revealed");
       assert.equal(view.body.round.submittedAnswer, own);
+      // Its own award for this card and its own total, as on the shared
+      // screen, and nothing else about scores.
+      assert.deepEqual(view.body.round.result, {
+        points: shared.round.results.find((row: { userId: number }) => row.userId === player.userId).points,
+        totalScore: shared.standings.find((row: { userId: number }) => row.userId === player.userId).totalPoints,
+      });
+      assert.equal(view.body.round.result.points, 0);
       const keys = allKeys(view.body);
-      for (const secret of ["results", "standings", "submissions", "correctAnswer", "isCorrect", "points", "totalPoints", "rank"]) {
+      for (const secret of ["results", "standings", "submissions", "correctAnswer", "isCorrect", "totalPoints", "rank", "userId", "userName"]) {
         assert.equal(keys.has(secret), false, `player screen must not carry ${secret}`);
       }
       const text = JSON.stringify(view.body);

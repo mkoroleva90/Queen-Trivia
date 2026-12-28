@@ -1,0 +1,501 @@
+import React, { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { COPY } from '@workspace/copy';
+import { getListGamesQueryKey, type CardDrawHostView, type Game } from '@workspace/api-client-react';
+import { cardDrawGridColumns, cardDrawHostErrorMessage, cardDrawHostScreen, describeCardDrawAnswer } from '@workspace/card-draw-sync';
+import { formatCardNumber } from '@workspace/card-draw-setup';
+import { Text } from '@/components/ThemedText';
+import { useCardDrawHostSync } from '@/hooks/useCardDrawSync';
+import { FittedImage, getSafeImageUrl } from '@/app/game/[id]';
+import {
+  drawNextCardDrawCard,
+  finishCardDrawGame,
+  lockCardDrawRound,
+  openCardDrawCard,
+  revealCardDrawRound,
+} from '@/lib/cardDrawHostApi';
+
+type Props = {
+  game: Game;
+  onBack: () => void;
+  /** Called once the game is over, from this screen or any other. */
+  onFinished: (gameId: number) => void;
+};
+
+/**
+ * The host's shared screen for a live Card Draw game: the numbers to draw
+ * from, the card in play with who has answered, then the results board.
+ * Everything shown comes from the server's round, so reopening the app lands
+ * on the same card and the same totals. It never shows what a player sent
+ * before the reveal, and never the official answer.
+ * The web twin is artifacts/trivia-game/src/components/admin/CardDrawHostScreen.tsx.
+ */
+export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  // Side by side on a tablet held sideways; stacked when upright or on a phone.
+  const wide = width > height && width >= 700;
+  const queryClient = useQueryClient();
+  const finishedRef = useRef(false);
+  const finished = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    queryClient.invalidateQueries({ queryKey: getListGamesQueryKey() });
+    onFinished(game.id);
+  };
+
+  const { snapshot, connected, refresh, ingest } = useCardDrawHostSync(game.id, { onGameEnded: finished });
+  const screen = cardDrawHostScreen(snapshot);
+  const round = snapshot?.round ?? null;
+  const roundId = round?.roundId ?? null;
+
+  // One action at a time: a second tap does nothing until the first is answered.
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<'lock' | 'finish' | null>(null);
+  // Only say "reconnecting" once there has been a connection to lose.
+  const wasConnected = useRef(false);
+  if (connected) wasConnected.current = true;
+
+  // A question asked about one card does not carry over to the next.
+  useEffect(() => {
+    setConfirm(null);
+  }, [roundId, screen.stage]);
+
+  const failed = (err: unknown) => {
+    setError(cardDrawHostErrorMessage(err) ?? COPY.cardDrawHost.actionFailed);
+    // Whatever happened, show what the server now holds.
+    void refresh();
+  };
+
+  const act = (action: () => Promise<CardDrawHostView>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setConfirm(null);
+    action()
+      .then((view) => { ingest(view); })
+      .catch(failed)
+      .finally(() => setBusy(false));
+  };
+
+  const finish = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setConfirm(null);
+    finishCardDrawGame(game.id, screen.unplayedCards > 0)
+      .then(finished)
+      .catch(failed)
+      .finally(() => setBusy(false));
+  };
+
+  const lock = () => {
+    if (roundId === null) return;
+    act(() => lockCardDrawRound(game.id, roundId));
+  };
+
+  const cardLabel = screen.cardNumber === null ? '' : formatCardNumber(screen.cardNumber);
+  const canFinish = screen.stage === 'draw' || screen.stage === 'revealed';
+  const imageUrl = getSafeImageUrl(round?.question?.imageUrl);
+  const options = round?.question?.options as { choices?: string[]; items?: string[] } | null | undefined;
+  const listed = round?.question?.questionType === 'ordering' ? options?.items : options?.choices;
+  const columns = cardDrawGridColumns(screen.cards.length);
+  // The fewer numbers on a row, the larger each one is drawn; smaller again on a phone.
+  const gridWidth = (wide && (snapshot?.standings.length ?? 0) > 0 ? width - 316 : width) - 72;
+  const numberSize = Math.round(Math.max(24, Math.min(72, (gridWidth / columns - 12) * 0.42)));
+
+  // ── The card in play: its number and prompt ──
+  const prompt = round && (
+    <View style={[s.panel, wide ? s.grow : null]}>
+      <View style={s.cardChip}>
+        <Text style={s.cardChipText}>{COPY.cardDrawPlay.cardLabel(cardLabel)}</Text>
+      </View>
+      {round.question && <Text style={s.question}>{round.question.questionText}</Text>}
+      {imageUrl && <FittedImage uri={imageUrl} style={{ borderRadius: 12 }} />}
+      {screen.stage !== 'revealed' && listed && listed.length > 0 && (
+        <View style={s.choices}>
+          {listed.map((item) => (
+            <View key={item} style={s.choice}>
+              <Text style={s.choiceText}>{item}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
+  // ── Who has answered: names and a count, never what they sent ──
+  const answers = (
+    <View style={s.panel}>
+      <Text style={s.count} accessibilityLiveRegion="polite" testID="card-draw-answered">
+        {COPY.cardDrawHost.answered(screen.answeredCount, screen.playerCount)}
+      </Text>
+      {screen.players.length === 0 ? (
+        <Text style={s.muted}>{COPY.cardDrawHost.noPlayers}</Text>
+      ) : (
+        screen.players.map((player) => (
+          <View key={player.userId} style={s.playerRow}>
+            <Ionicons
+              name={player.answered ? 'checkmark' : 'hourglass-outline'}
+              size={18}
+              color={player.answered ? '#35d07f' : '#66728a'}
+            />
+            <Text style={s.playerName} numberOfLines={1}>{player.userName}</Text>
+            <Text style={[s.playerTag, { color: player.answered ? '#35d07f' : '#66728a' }]}>
+              {player.answered
+                ? COPY.cardDrawHost.answeredTag
+                : screen.stage === 'locked' ? COPY.cardDrawHost.noAnswerTag : COPY.cardDrawHost.waitingTag}
+            </Text>
+          </View>
+        ))
+      )}
+    </View>
+  );
+
+  // ── Totals, as they stood after the last reveal ──
+  const standings = snapshot && snapshot.standings.length > 0 && (
+    <View style={[s.panel, wide ? { width: 300 } : null]}>
+      <Text style={s.heading}>{COPY.cardDrawHost.standingsTitle}</Text>
+      {snapshot.standings.map((standing) => (
+        <View key={standing.userId} style={s.standingRow}>
+          <Text style={s.standingRank}>{standing.rank}</Text>
+          <Text style={s.standingName} numberOfLines={1}>{standing.userName}</Text>
+          <Text style={s.standingPoints}>{COPY.cardDrawHost.points(standing.totalPoints)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+
+  const primary = (label: string, onPress: () => void, disabled = false) => (
+    <Pressable
+      accessibilityRole="button"
+      disabled={busy || disabled}
+      onPress={onPress}
+      style={[s.primaryBtn, { opacity: busy || disabled ? 0.5 : 1 }]}
+    >
+      <Text style={s.primaryBtnText}>{label}</Text>
+    </Pressable>
+  );
+
+  // The room code and Finish: beside the title, or on a row of their own on a phone.
+  const narrow = width < 600;
+  const headerActions = (
+    <>
+      {!!game.accessCode && (
+        <View style={s.codeChip}>
+          <Text style={s.codeLabel}>{COPY.cardDrawHost.roomCode.toUpperCase()}</Text>
+          <Text style={s.code} selectable>{game.accessCode}</Text>
+        </View>
+      )}
+      {canFinish && (
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => setConfirm('finish')}
+          style={[s.finishBtn, { opacity: busy ? 0.5 : 1 }]}
+        >
+          <Text style={s.finishBtnText}>{COPY.cardDrawHost.finishBtn}</Text>
+        </Pressable>
+      )}
+    </>
+  );
+
+  let body: ReactNode = null;
+  switch (screen.stage) {
+    case 'loading':
+      body = (
+        <View style={s.loading}>
+          <ActivityIndicator color="#ff0080" />
+          <Text style={s.muted}>{COPY.common.loading}</Text>
+        </View>
+      );
+      break;
+
+    case 'draw':
+      body = (
+        <View style={[s.columns, wide ? s.row : null]}>
+          <View style={[s.panel, wide ? s.grow : null]}>
+            <Text style={s.title}>
+              {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedTitle : COPY.cardDrawHost.drawTitle}
+            </Text>
+            <Text style={s.muted}>
+              {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedBody : COPY.cardDrawHost.drawBody}
+            </Text>
+            <View style={s.grid} testID="card-draw-grid">
+              {screen.cards.map((card) => {
+                const label = formatCardNumber(card.cardNumber);
+                return (
+                  <View key={card.cardNumber} style={{ width: `${100 / columns}%`, padding: 6 }}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={card.played ? COPY.cardDrawHost.playedCardLabel(label) : COPY.cardDrawHost.openCardLabel(label)}
+                      accessibilityState={{ disabled: card.played || busy }}
+                      disabled={card.played || busy}
+                      onPress={() => act(() => openCardDrawCard(game.id, card.cardNumber))}
+                      style={[s.tile, card.played ? s.tilePlayed : s.tileOpen, !card.played && busy ? { opacity: 0.6 } : null]}
+                    >
+                      <Text style={[s.tileNumber, { fontSize: numberSize }, card.played ? s.tileNumberPlayed : null]}>{label}</Text>
+                      {card.played && <Text style={s.tileTag}>{COPY.cardDrawHost.playedTag}</Text>}
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+          {standings}
+        </View>
+      );
+      break;
+
+    case 'open':
+    case 'locked':
+      body = (
+        <View style={[s.columns, wide ? s.row : null]}>
+          {prompt}
+          <View style={[s.side, wide ? { width: 340 } : null]}>
+            {screen.stage === 'locked' && (
+              <View style={s.panel} accessibilityLiveRegion="polite">
+                <View style={s.lockedHead}>
+                  <Ionicons name="lock-closed" size={18} color="#ffe500" />
+                  <Text style={s.lockedTitle}>{COPY.cardDrawHost.lockedTitle}</Text>
+                </View>
+                <Text style={s.muted}>{COPY.cardDrawHost.lockedBody}</Text>
+              </View>
+            )}
+            {answers}
+            {screen.stage === 'open'
+              ? primary(COPY.cardDrawHost.lockBtn, () => (screen.missingCount > 0 ? setConfirm('lock') : lock()))
+              : primary(COPY.cardDrawHost.revealBtn, () => { if (roundId !== null) act(() => revealCardDrawRound(game.id, roundId)); })}
+          </View>
+        </View>
+      );
+      break;
+
+    case 'revealed':
+      body = (
+        <View style={[s.columns, wide ? s.row : null]}>
+          {prompt}
+          <View style={[s.side, wide ? { flex: 1.4 } : null]}>
+            <View style={s.panel} testID="card-draw-board">
+              <Text style={s.heading}>{COPY.cardDrawHost.boardTitle}</Text>
+              <View style={s.boardHead}>
+                <Text style={[s.boardHeadText, s.colRank]}>{COPY.cardDrawHost.colRank}</Text>
+                <Text style={[s.boardHeadText, s.colPlayer]}>{COPY.cardDrawHost.colPlayer}</Text>
+                <Text style={[s.boardHeadText, s.colAnswer]}>{COPY.cardDrawHost.colAnswer}</Text>
+                <Text style={[s.boardHeadText, s.colCard]}>{COPY.cardDrawHost.colCard}</Text>
+                <Text style={[s.boardHeadText, s.colTotal]}>{COPY.cardDrawHost.colTotal}</Text>
+              </View>
+              {(screen.board ?? []).map((row) => {
+                const shown = describeCardDrawAnswer(row.answer, round?.question?.questionType);
+                return (
+                  <View key={row.userId} style={s.boardRow}>
+                    <Text style={[s.boardRank, s.colRank]}>{row.rank}</Text>
+                    <Text style={[s.boardName, s.colPlayer]}>{row.userName}</Text>
+                    <Text style={[s.boardAnswer, s.colAnswer, shown.kind === 'none' ? { color: '#66728a' } : null]}>
+                      {shown.kind === 'list'
+                        ? shown.items.join(' → ')
+                        : shown.kind === 'text' ? shown.text : COPY.cardDrawHost.noAnswer}
+                    </Text>
+                    <Text style={[s.boardPoints, s.colCard, { color: row.points > 0 ? '#35d07f' : '#66728a' }]}>
+                      {COPY.cardDrawHost.pointChange(row.points)}
+                    </Text>
+                    <Text style={[s.boardTotal, s.colTotal]}>{row.totalPoints}</Text>
+                  </View>
+                );
+              })}
+              <Text style={s.note}>{COPY.cardDrawHost.keyNote}</Text>
+            </View>
+            {primary(
+              COPY.cardDrawHost.drawNextBtn,
+              () => { if (roundId !== null) act(() => drawNextCardDrawCard(game.id, roundId)); },
+              roundId === null,
+            )}
+          </View>
+        </View>
+      );
+      break;
+  }
+
+  return (
+    <View style={[s.screen, { paddingTop: insets.top }]} testID={`card-draw-host-${screen.stage}`}>
+      {/* ── Header: back · LIVE badge · title · room code · finish ── */}
+      <View style={s.header}>
+        <Pressable onPress={onBack} hitSlop={12} accessibilityRole="button" accessibilityLabel={COPY.common.back}>
+          <Ionicons name="chevron-back" size={22} color="#eef2f8" />
+        </Pressable>
+        <View style={s.livePill}>
+          <View style={s.liveDot} />
+          <Text style={s.liveText}>{COPY.admin.livePill}</Text>
+        </View>
+        <Text style={s.topic} numberOfLines={1}>{game.topic}</Text>
+        {!narrow && headerActions}
+      </View>
+      {narrow && <View style={s.headerRow}>{headerActions}</View>}
+
+      <ScrollView contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 24 }]}>
+        {!connected && wasConnected.current && (
+          <View style={s.offline} accessibilityLiveRegion="polite">
+            <Ionicons name="cloud-offline-outline" size={16} color="#ffe500" />
+            <Text style={s.offlineText}>{COPY.cardDrawHost.reconnecting}</Text>
+          </View>
+        )}
+
+        {error && (
+          <View style={s.error} accessibilityRole="alert">
+            <Text style={s.errorText}>{error}</Text>
+            <Pressable onPress={() => setError(null)} hitSlop={10} accessibilityRole="button" accessibilityLabel={COPY.common.close}>
+              <Ionicons name="close" size={18} color="#ffb3b3" />
+            </Pressable>
+          </View>
+        )}
+
+        {body}
+      </ScrollView>
+
+      {confirm && (
+        <View style={s.overlay}>
+          <View style={s.dialog} accessibilityViewIsModal accessibilityRole="alert">
+            <Text style={s.dialogTitle}>
+              {confirm === 'lock' ? COPY.cardDrawHost.lockWarnTitle(screen.missingCount) : COPY.cardDrawHost.finishTitle}
+            </Text>
+            <Text style={s.dialogBody}>
+              {confirm === 'lock'
+                ? COPY.cardDrawHost.lockWarnBody
+                : screen.unplayedCards > 0
+                  ? COPY.cardDrawHost.finishEarlyBody(screen.unplayedCards)
+                  : COPY.cardDrawHost.finishBody}
+            </Text>
+            <View style={s.dialogBtns}>
+              <Pressable accessibilityRole="button" onPress={() => setConfirm(null)} style={s.dialogCancel}>
+                <Text style={s.dialogCancelText}>
+                  {confirm === 'lock' ? COPY.cardDrawHost.lockCancelBtn : COPY.cardDrawHost.finishCancelBtn}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={confirm === 'lock' ? lock : finish}
+                style={[s.dialogConfirm, { opacity: busy ? 0.5 : 1 }]}
+              >
+                <Text style={s.dialogConfirmText}>
+                  {confirm === 'lock' ? COPY.cardDrawHost.lockConfirmBtn : COPY.cardDrawHost.finishConfirmBtn}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#060d17' },
+  header: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: '#16223a',
+  },
+  livePill: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1,
+    paddingHorizontal: 10, paddingVertical: 4, backgroundColor: 'rgba(255,0,128,.15)', borderColor: 'rgba(255,0,128,.4)',
+  },
+  headerRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+    paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#16223a',
+  },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#ff0080' },
+  liveText: { fontSize: 9, fontWeight: '800', letterSpacing: 1.5, color: '#ff5aa8' },
+  topic: { flex: 1, minWidth: 0, fontSize: 17, fontWeight: '800', color: '#eef2f8' },
+  codeChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 6, borderWidth: 1,
+    paddingHorizontal: 10, paddingVertical: 4, backgroundColor: '#0a1019', borderColor: '#1b2740',
+  },
+  codeLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: '#66728a' },
+  code: { fontSize: 14, fontWeight: '700', letterSpacing: 2, color: '#eef2f8' },
+  finishBtn: {
+    borderRadius: 8, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8,
+    backgroundColor: 'rgba(255,107,107,.1)', borderColor: 'rgba(255,107,107,.3)',
+  },
+  finishBtnText: { fontSize: 12, fontWeight: '700', color: '#ff6b6b' },
+  content: { padding: 16, gap: 16 },
+  columns: { gap: 16 },
+  row: { flexDirection: 'row', alignItems: 'flex-start' },
+  grow: { flex: 1 },
+  side: { gap: 16 },
+  panel: { borderRadius: 16, borderWidth: 1, padding: 20, gap: 12, backgroundColor: '#0f1724', borderColor: '#1b2740' },
+  title: { fontSize: 28, fontWeight: '800', color: '#eef2f8', fontFamily: 'Manrope_800ExtraBold' },
+  heading: { fontSize: 12, fontWeight: '700', letterSpacing: 2.4, textTransform: 'uppercase', color: '#66728a' },
+  muted: { fontSize: 15, lineHeight: 21, color: '#9aa6bc' },
+  note: { fontSize: 12, color: '#66728a' },
+  loading: { alignItems: 'center', gap: 10, paddingVertical: 96 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -6, marginBottom: -6 },
+  tile: { aspectRatio: 1, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  tileOpen: { borderWidth: 2, borderColor: 'rgba(255,0,128,.6)', backgroundColor: 'rgba(255,0,128,.1)' },
+  tilePlayed: { borderWidth: 1, borderColor: '#1b2740', backgroundColor: '#0a1019' },
+  tileNumber: { fontWeight: '900', color: '#ffffff', fontVariant: ['tabular-nums'], fontFamily: 'Manrope_800ExtraBold' },
+  tileNumberPlayed: { color: '#3b475c', textDecorationLine: 'line-through' },
+  tileTag: { marginTop: 2, fontSize: 10, fontWeight: '700', letterSpacing: 1.8, textTransform: 'uppercase', color: '#3b475c' },
+  cardChip: {
+    alignSelf: 'flex-start', borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 8,
+    backgroundColor: 'rgba(255,229,0,.10)', borderColor: 'rgba(255,229,0,.3)',
+  },
+  cardChipText: { fontSize: 24, fontWeight: '900', letterSpacing: 1.5, color: '#ffe500', fontVariant: ['tabular-nums'] },
+  question: { fontSize: 30, lineHeight: 38, fontWeight: '800', color: '#eef2f8', fontFamily: 'Manrope_800ExtraBold' },
+  choices: { gap: 8 },
+  choice: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#0a1019', borderColor: '#1b2740' },
+  choiceText: { fontSize: 18, fontWeight: '600', color: '#eef2f8' },
+  count: { fontSize: 30, fontWeight: '900', color: '#eef2f8', fontVariant: ['tabular-nums'] },
+  playerRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, borderWidth: 1,
+    paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#0a1019', borderColor: '#1b2740',
+  },
+  playerName: { flex: 1, minWidth: 0, fontSize: 18, fontWeight: '600', color: '#eef2f8' },
+  playerTag: { fontSize: 12, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase' },
+  lockedHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  lockedTitle: { fontSize: 20, fontWeight: '800', color: '#ffe500' },
+  standingRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  standingRank: { width: 28, textAlign: 'center', fontSize: 14, fontWeight: '700', color: '#9aa6bc', fontVariant: ['tabular-nums'] },
+  standingName: { flex: 1, minWidth: 0, fontSize: 16, fontWeight: '600', color: '#eef2f8' },
+  standingPoints: { fontSize: 16, fontWeight: '700', color: '#ffe500', fontVariant: ['tabular-nums'] },
+  primaryBtn: { borderRadius: 16, paddingHorizontal: 24, paddingVertical: 16, alignItems: 'center', backgroundColor: '#ff0080' },
+  primaryBtnText: { fontSize: 18, fontWeight: '800', letterSpacing: 1.2, textTransform: 'uppercase', color: '#ffffff' },
+  boardHead: { flexDirection: 'row', gap: 10, paddingBottom: 6 },
+  boardHeadText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', color: '#66728a' },
+  boardRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#1b2740' },
+  colRank: { width: 40 },
+  colPlayer: { flex: 1.1, minWidth: 0 },
+  colAnswer: { flex: 1.6, minWidth: 0 },
+  colCard: { width: 64, textAlign: 'right' },
+  colTotal: { width: 48, textAlign: 'right' },
+  boardRank: { fontSize: 20, fontWeight: '900', color: '#9aa6bc', fontVariant: ['tabular-nums'] },
+  boardName: { fontSize: 18, fontWeight: '700', color: '#eef2f8' },
+  boardAnswer: { fontSize: 16, color: '#eef2f8' },
+  boardPoints: { fontSize: 20, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  boardTotal: { fontSize: 20, fontWeight: '900', color: '#ffe500', fontVariant: ['tabular-nums'] },
+  offline: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, borderWidth: 1,
+    paddingVertical: 8, backgroundColor: 'rgba(255,229,0,.1)', borderColor: 'rgba(255,229,0,.25)',
+  },
+  offlineText: { fontSize: 14, fontWeight: '600', color: '#ffe500' },
+  error: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderRadius: 12, borderWidth: 1,
+    paddingHorizontal: 16, paddingVertical: 12, backgroundColor: 'rgba(255,107,107,.1)', borderColor: 'rgba(255,107,107,.4)',
+  },
+  errorText: { flex: 1, fontSize: 14, fontWeight: '600', color: '#ffb3b3' },
+  overlay: {
+    ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', padding: 16,
+    backgroundColor: 'rgba(6,13,23,.9)',
+  },
+  dialog: { width: '100%', maxWidth: 448, borderRadius: 16, borderWidth: 1, padding: 24, gap: 16, backgroundColor: '#0f1724', borderColor: '#1b2740' },
+  dialogTitle: { fontSize: 20, fontWeight: '800', color: '#eef2f8' },
+  dialogBody: { fontSize: 16, lineHeight: 24, color: '#9aa6bc' },
+  dialogBtns: { flexDirection: 'row', gap: 12 },
+  dialogCancel: { flex: 1, borderRadius: 12, borderWidth: 1, paddingVertical: 12, alignItems: 'center', borderColor: '#1b2740' },
+  dialogCancelText: { fontSize: 16, fontWeight: '600', color: '#9aa6bc' },
+  dialogConfirm: { flex: 1, borderRadius: 12, paddingVertical: 12, alignItems: 'center', backgroundColor: '#ff0080' },
+  dialogConfirmText: { fontSize: 16, fontWeight: '700', color: '#ffffff' },
+});

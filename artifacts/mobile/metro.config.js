@@ -12,6 +12,7 @@ const config = getDefaultConfig(projectRoot);
 config.watchFolders = [
   path.resolve(workspaceRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'lib/api-client-react'),
+  path.resolve(workspaceRoot, 'lib/card-draw-setup'),
   path.resolve(workspaceRoot, 'lib/card-draw-sync'),
   path.resolve(workspaceRoot, 'lib/copy'),
   path.resolve(workspaceRoot, 'lib/live-tally'),

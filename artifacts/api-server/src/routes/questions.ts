@@ -2,8 +2,8 @@
 import { Router, type IRouter } from "express";
 import { isAdminRequest } from "../lib/playerContext.ts";
 import { createHmac } from "node:crypto";
-import { eq, asc, count } from "drizzle-orm";
-import { db, gamesTable, questionsTable, cardDrawGamesTable } from "@workspace/db";
+import { and, eq, asc, count } from "drizzle-orm";
+import { db, gamesTable, questionsTable, cardDrawGamesTable, cardDrawCardsTable } from "@workspace/db";
 import {
  ListGameQuestionsParams,
  ListGameQuestionsResponse,
@@ -564,10 +564,20 @@ router.delete("/questions/:questionId", requireAdmin, async (req, res): Promise<
      return;
  }
 
- const [question] = await db
-     .delete(questionsTable)
-     .where(eq(questionsTable.id, params.data.questionId))
-     .returning();
+ // A draft game's question may have been given a Card Draw card number. The
+ // card goes with its question; the other cards keep their numbers.
+ const [question] = await db.transaction(async (tx) => {
+     await tx
+         .delete(cardDrawCardsTable)
+         .where(and(
+             eq(cardDrawCardsTable.gameId, existing.gameId),
+             eq(cardDrawCardsTable.questionId, params.data.questionId),
+         ));
+     return tx
+         .delete(questionsTable)
+         .where(eq(questionsTable.id, params.data.questionId))
+         .returning();
+ });
 
  if (!question) {
      res.status(404).json({ error: "Question not found" });

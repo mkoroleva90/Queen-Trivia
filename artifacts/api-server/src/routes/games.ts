@@ -35,6 +35,7 @@ import {
  INVALID_GAME_ACCESS_CODE_MESSAGE,
 } from "../lib/accessCodeValidation.ts";
 import { COPY } from "@workspace/copy";
+import { freezeCardDrawDeck, isCardDrawSetupRefusal } from "./cardDrawSetup.ts";
 
 
 // ── Host name resolution ──────────────────────────────────────────────────────
@@ -375,6 +376,21 @@ router.patch("/games/:gameId", requireAdmin, async (req, res): Promise<void> => 
       }
 
       const updates: Partial<typeof gamesTable.$inferInsert> = { ...parsed.data };
+
+      if (lockedGame.playMode === "card_draw") {
+          // A Card Draw game is Host only: whatever was asked, the host is
+          // never set to play along.
+          if (parsed.data.hostPlaysAlong !== undefined || parsed.data.status === "active") {
+              updates.hostPlaysAlong = false;
+          }
+          // Going live fixes the deck, and is refused while starting a Card
+          // Draw game is switched off or its cards are not ready.
+          if (parsed.data.status === "active" && lockedGame.status !== "active") {
+              const refusal = await freezeCardDrawDeck(tx, params.data.gameId);
+              if (refusal) return refusal;
+          }
+      }
+
       if (parsed.data.accessCode !== undefined) {
           const normalizedAccessCode = parsed.data.accessCode.trim().toUpperCase();
           const codeActuallyChanged =
@@ -415,6 +431,11 @@ router.patch("/games/:gameId", requireAdmin, async (req, res): Promise<void> => 
 
  if (game === CARD_DRAW_FINISH_REQUIRED) {
      res.status(409).json({ error: COPY.cardDraw.finishWithFinish, code: "card_draw_finish_required" });
+     return;
+ }
+
+ if (isCardDrawSetupRefusal(game)) {
+     res.status(game.status).json({ error: game.error, code: game.code, ...game.extra });
      return;
  }
 

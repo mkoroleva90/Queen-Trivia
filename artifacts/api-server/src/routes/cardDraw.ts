@@ -390,7 +390,8 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
 /**
  * One player's screen: the prompt and their own response, nothing about
  * anyone else. A player who sent nothing before the lock is shown as having
- * passed.
+ * passed. Once the host has revealed the card it also carries the player's
+ * own award for it and their own total — never the official answer.
  */
 async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<CardDrawPlayerView> {
   const [state] = await tx
@@ -412,6 +413,24 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
         ))
     : [];
 
+  // Only after Reveal, and only this player's own line and total.
+  const [award] = active?.round.revealedAt
+    ? await tx
+        .select({
+          points: cardDrawAwardsTable.points,
+          totalScore: gameParticipantsTable.totalScore,
+        })
+        .from(cardDrawAwardsTable)
+        .innerJoin(gameParticipantsTable, and(
+          eq(gameParticipantsTable.gameId, cardDrawAwardsTable.gameId),
+          eq(gameParticipantsTable.userId, cardDrawAwardsTable.userId),
+        ))
+        .where(and(
+          eq(cardDrawAwardsTable.roundId, active.round.id),
+          eq(cardDrawAwardsTable.userId, userId),
+        ))
+    : [];
+
   return CardDrawPlayerViewSchema.parse(toJsonSafe({
     gameId,
     revision: state?.revision ?? 0,
@@ -426,6 +445,7 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
           submittedAnswer: own
             ? own.submittedAnswer
             : active.round.lockedAt ? CARD_DRAW_PASS : null,
+          result: award ? { points: award.points, totalScore: award.totalScore } : null,
         }
       : null,
   }));

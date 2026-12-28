@@ -47,6 +47,7 @@ import { useColors } from '@/hooks/useColors';
 import { API_BASE_URL } from '@/lib/apiBase';
 import { COPY } from '@workspace/copy';
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from '@/components/admin/OpenTdbQuestionMixSelector';
+import { CardDrawDeckPanel } from '@/components/admin/CardDrawDeckPanel';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -2124,6 +2125,17 @@ export default function GameDetailScreen() {
     [colors, deletingId, sourceFilter],
   );
 
+  // Card Draw: the opt-in and the number printed on each question's card.
+  const cardDrawPanel = game ? (
+    <View style={localQs.length === 0 ? { paddingHorizontal: 16, paddingTop: 10 } : null}>
+      <CardDrawDeckPanel
+        game={game}
+        refreshKey={(questions ?? []).map((q) => `${q.id}:${q.questionType}`).join(',')}
+        onOpenLobby={() => router.push(`/admin/card-draw/${gameId}`)}
+      />
+    </View>
+  ) : null;
+
   return (
     <View style={[s.container, { paddingTop: insets.top }]}>
       {/* Header */}
@@ -2303,6 +2315,8 @@ export default function GameDetailScreen() {
           <ActivityIndicator color={colors.primary} />
         </View>
       ) : localQs.length === 0 ? (
+        <>
+        {cardDrawPanel}
         <View style={s.emptyBox}>
           <Ionicons name="help-circle-outline" size={40} color={colors.mutedForeground} />
           <Text style={[s.emptyText, { color: colors.mutedForeground }]}>{COPY.gameEditor.emptyTitle}</Text>
@@ -2320,6 +2334,7 @@ export default function GameDetailScreen() {
             {COPY.gameEditor.dragHint}
           </Text>
         </View>
+        </>
       ) : (
         <DraggableFlatList
           data={visibleQs}
@@ -2327,6 +2342,8 @@ export default function GameDetailScreen() {
           onDragEnd={handleDragEnd}
           renderItem={renderItem}
           contentContainerStyle={s.list}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={cardDrawPanel}
           ListEmptyComponent={
             <Text style={{ color: colors.mutedForeground, fontSize: 13, textAlign: 'center', marginTop: 24 }}>
               {COPY.gameEditor.noFilterMatch}

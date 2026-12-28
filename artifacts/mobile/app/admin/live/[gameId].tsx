@@ -30,6 +30,7 @@ import { useColors } from '@/hooks/useColors';
 import { useAdminGameSocket } from '@/hooks/useSocket';
 import { API_BASE_URL } from '@/lib/apiBase';
 import { COPY } from '@workspace/copy';
+import { CardDrawHostScreen } from '@/components/admin/CardDrawHostScreen';
 import {
   buildAnswerRows,
   breakdownFor,
@@ -88,7 +89,46 @@ async function fetchAdminJson<T>(url: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-export default function AdminLiveScreen() {
+/**
+ * The live screen for one game. A Card Draw game is run from its own screen,
+ * which follows the server's round: one numbered card at a time. Every other
+ * game gets the self-paced live screen below.
+ */
+export default function AdminLiveRoute() {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { gameId: gameIdStr } = useLocalSearchParams<{ gameId: string }>();
+  const gameId = parseInt(gameIdStr ?? '', 10);
+  const { data: games, isLoading: gamesLoading } = useListGames();
+  const game = games?.find((g) => g.id === gameId);
+
+  if (gamesLoading) {
+    const s = styles(colors);
+    return (
+      <View style={[s.container, s.center, { paddingTop: insets.top }]}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+
+  // The lobby sends the host here the moment the game starts, which can be
+  // before the games list has caught up, so only a finished game is left out.
+  if (game?.playMode === 'card_draw' && game.status !== 'completed') {
+    return (
+      <CardDrawHostScreen
+        key={game.id}
+        game={game}
+        onBack={() => router.back()}
+        onFinished={(id) => router.replace(`/admin/results/${id}`)}
+      />
+    );
+  }
+
+  return <AdminLiveScreen />;
+}
+
+function AdminLiveScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();

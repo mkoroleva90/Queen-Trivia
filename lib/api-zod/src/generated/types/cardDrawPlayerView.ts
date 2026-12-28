@@ -9,7 +9,7 @@ import type { CardDrawPhase } from './cardDrawPhase';
 import type { CardDrawPlayerRound } from './cardDrawPlayerRound';
 
 /**
- * A player's view of a Card Draw game. Identical in shape before and after the reveal.
+ * A player's view of a Card Draw game. Identical in shape before and after the reveal; the round's result is null until the host reveals the card.
  */
 export interface CardDrawPlayerView {
   gameId: number;

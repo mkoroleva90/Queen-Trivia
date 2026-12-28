@@ -15,9 +15,11 @@ import {
   getListUserAnswersQueryKey,
   useSubmitAnswer,
 } from "@workspace/api-client-react";
-import type { Question } from "@workspace/api-client-react";
+import type { CardDrawPlayerRound, Question } from "@workspace/api-client-react";
 import { useAuth } from "../lib/auth";
 import { useGameSocket } from "../hooks/useGameSocket";
+import { useCardDrawPlayerSync } from "../hooks/useCardDrawSync";
+import { CardDrawPlayer } from "@/components/game/CardDrawPlayer";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -134,7 +136,7 @@ function getImageAttribution(options: unknown): { creditLine: string; licenseNam
 // thumb.wikimedia.org since 2026. Mirrors the server's allow-list.
 const WIKIMEDIA_IMAGE_HOSTNAMES = ["upload.wikimedia.org", "thumb.wikimedia.org"];
 
-function getSafeImageUrl(imageUrl: string | null | undefined): string | null {
+export function getSafeImageUrl(imageUrl: string | null | undefined): string | null {
   if (!imageUrl) return null;
   try {
     const url = new URL(imageUrl);
@@ -1153,23 +1155,6 @@ export default function GamePlay() {
   const [completionModalVisible, setCompletionModalVisible] = useState(false);
   const completionAlertShownRef = useRef(false);
 
-  useGameSocket(gameId || null, {
-    onAnswerSubmitted: ({ playerName }) => {
-      queryClient.invalidateQueries({ queryKey: getListGameParticipantsQueryKey(gameId) });
-      toast({
-        title: `⚡ ${playerName} just answered`,
-        duration: 2500,
-      });
-    },
-    onGameEnded: () => {
-      toast({ title: "🏆 Game over! Redirecting to results…" });
-      setTimeout(() => setLocation(`/results/${gameId}`), 1500);
-    },
-    onPlayerKicked: (p) => {
-      if (p.userId === userId) setKicked(true);
-    },
-  });
-
   // Web shares one cookie session between host and player. A host who joins
   // their own game must still get the redacted PLAYER payload mid-game, so
   // every request from this screen is marked as a player request (mobile
@@ -1182,16 +1167,47 @@ export default function GamePlay() {
     query: { enabled: !!gameId, queryKey: getGetGameQueryKey(gameId), refetchInterval: 10000 },
     request: playerRequest,
   });
+
+  // A Card Draw game is one card at a time, driven by the host: it has its
+  // own live view below, and none of the self-paced loading or its socket.
+  const isCardDraw = game?.playMode === "card_draw";
+
+  const onGameEnded = () => {
+    toast({ title: "🏆 Game over! Redirecting to results…" });
+    setTimeout(() => setLocation(`/results/${gameId}`), 1500);
+  };
+
+  useGameSocket(isCardDraw ? null : gameId || null, {
+    onAnswerSubmitted: ({ playerName }) => {
+      queryClient.invalidateQueries({ queryKey: getListGameParticipantsQueryKey(gameId) });
+      toast({
+        title: `⚡ ${playerName} just answered`,
+        duration: 2500,
+      });
+    },
+    onGameEnded,
+    onPlayerKicked: (p) => {
+      if (p.userId === userId) setKicked(true);
+    },
+  });
+
+  const cardDraw = useCardDrawPlayerSync(isCardDraw ? gameId || null : null, {
+    onGameEnded,
+    onPlayerKicked: (p) => {
+      if (p.userId === userId) setKicked(true);
+    },
+  });
+
   const { data: questions, isError: questionsLoadError, error: questionsError } = useListGameQuestions(gameId, {
-    query: { enabled: !!gameId, queryKey: getListGameQuestionsQueryKey(gameId), refetchInterval: 10000 },
+    query: { enabled: !!gameId && !isCardDraw, queryKey: getListGameQuestionsQueryKey(gameId), refetchInterval: 10000 },
     request: playerRequest,
   });
   const { data: myAnswers } = useListUserAnswers(gameId, userId, {
-    query: { enabled: !!gameId && !!userId, queryKey: getListUserAnswersQueryKey(gameId, userId) },
+    query: { enabled: !!gameId && !!userId && !isCardDraw, queryKey: getListUserAnswersQueryKey(gameId, userId) },
     request: playerRequest,
   });
   const { data: participants } = useListGameParticipants(gameId, {
-    query: { enabled: !!gameId, queryKey: getListGameParticipantsQueryKey(gameId), refetchInterval: 5000 },
+    query: { enabled: !!gameId && !isCardDraw, queryKey: getListGameParticipantsQueryKey(gameId), refetchInterval: 5000 },
     request: playerRequest,
   });
 
@@ -1389,6 +1405,24 @@ export default function GamePlay() {
     }
   };
 
+  // Card Draw: the card in play, answered with this page's own controls. The
+  // round id stands in for a question id, so a new card starts with a fresh,
+  // empty control.
+  const renderCardDrawInput = (round: CardDrawPlayerRound, onAnswer: (answer: string) => void, disabled: boolean) => {
+    if (!round.question) return null;
+    const q = { ...round.question, id: round.roundId, gameId } as unknown as Question;
+    switch (round.question.questionType) {
+      case "multiple_choice":
+        return <MultipleChoiceQuestion key={round.roundId} question={q} disabled={disabled} onSubmit={onAnswer} feedbackResult={null} />;
+      case "ordering":
+        return <OrderingQuestion key={round.roundId} question={q} disabled={disabled} onSubmit={onAnswer} feedbackResult={null} />;
+      case "write_in":
+        return <WriteInQuestion key={round.roundId} question={q} disabled={disabled} onSubmit={onAnswer} />;
+      default:
+        return null;
+    }
+  };
+
   if (!user) return null;
 
   // Host removed this player — show a blocking screen.
@@ -1424,14 +1458,16 @@ export default function GamePlay() {
         <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
 
           {/* ── Main question column ── */}
-          <div className="px-[22px] pt-12 pb-16 space-y-5">
+          {/* Card Draw keeps this column to the width of the phone. */}
+          <div className={`px-[22px] pt-12 pb-16 space-y-5${isCardDraw ? " min-w-0" : ""}`}>
 
             {/* Back button + topic centre + report row */}
             <div className="flex items-center gap-3">
               <button
                 onClick={() => {
                   // Confirm before leaving mid-game while questions are still open (matches mobile).
-                  const unanswered = game?.status === "active" && total > 0 && answeredCount < total;
+                  // Card Draw has nothing in progress on this phone to lose (matches mobile).
+                  const unanswered = !isCardDraw && game?.status === "active" && total > 0 && answeredCount < total;
                   if (unanswered && !window.confirm(`${COPY.gameplay.leaveTitle}\n\n${COPY.gameplay.leaveBody}`)) return;
                   setLocation("/");
                 }}
@@ -1452,12 +1488,14 @@ export default function GamePlay() {
                   >
                     {game?.topic ?? '…'}
                   </p>
+                  {!isCardDraw && (
                   <p
                     className="font-medium"
                     style={{ fontSize: 12, color: "#a3aec2", marginTop: 2 }}
                   >
                     {answeredCount}/{total} · {myScore} {COPY.gameplay.scorePtsSuffix}
                   </p>
+                  )}
                 </div>
               )}
               <div className="flex items-center gap-2">
@@ -1485,7 +1523,7 @@ export default function GamePlay() {
             </div>
 
             {/* Progress bar */}
-            {total > 0 && (
+            {total > 0 && !isCardDraw && (
               <div
                 className="h-[6px] rounded-full overflow-hidden"
                 style={{ background: "rgba(255,255,255,.10)" }}
@@ -1572,6 +1610,20 @@ export default function GamePlay() {
                       {COPY.results.backToLobby}
                     </button>
                   </div>
+                </motion.div>
+              ) : !game ? (
+                /* Until the game has loaded it is not known whether it has questions of its own. */
+                <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                  <p className="py-16 text-center text-sm text-muted-foreground" role="status">{COPY.common.loading}</p>
+                </motion.div>
+              ) : isCardDraw ? (
+                <motion.div key="carddraw" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                  <CardDrawPlayer
+                    sync={cardDraw}
+                    gameStatus={game?.status}
+                    imageUrl={getSafeImageUrl(cardDraw.snapshot?.round?.question?.imageUrl)}
+                    renderInput={renderCardDrawInput}
+                  />
                 </motion.div>
               ) : total === 0 ? (
                 <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
@@ -1849,7 +1901,8 @@ export default function GamePlay() {
             </div>
           )}
 
-          {/* ── Sidebar: live leaderboard (desktop only) ── */}
+          {/* ── Sidebar: live leaderboard (desktop only). Not in Card Draw: standings are on the host's screen. ── */}
+          {!isCardDraw && (
           <aside className="hidden lg:block px-0 pt-12 pb-16 pr-6">
             <div
               className="sticky top-4 rounded-[20px] overflow-hidden"
@@ -1902,6 +1955,7 @@ export default function GamePlay() {
               </div>
             </div>
           </aside>
+          )}
 
         </div>
       </div>

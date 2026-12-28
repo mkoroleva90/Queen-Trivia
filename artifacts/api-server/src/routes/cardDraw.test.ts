@@ -646,8 +646,10 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
       assert.deepEqual(Object.keys(view).sort(), ["gameId", "phase", "revision", "round"]);
       assert.deepEqual(
         Object.keys(view.round).sort(),
-        ["cardKind", "cardNumber", "question", "roundId", "roundNumber", "submittedAnswer"],
+        ["cardKind", "cardNumber", "question", "result", "roundId", "roundNumber", "submittedAnswer"],
       );
+      // The player's own award is only ever filled in at the reveal.
+      assert.equal(view.round.result, null);
       const keys = allKeys(view);
       for (const secret of [...PLAY_SECRETS, "standings", "results", "submissions", "cards"]) {
         assert.equal(keys.has(secret), false, `player view must not carry ${secret}`);
@@ -1042,17 +1044,34 @@ describe("Card Draw — ordinary games are untouched", () => {
     const hostAndPlay = await track(seedGame({
       code: roomCode("G"), ownerId: owner.id, playMode: "self_paced", status: "waiting",
     }));
-    const cardDraw = await track(seedGame({ code: roomCode("H"), ownerId: owner.id, status: "waiting" }));
+    // A draft whose cards can all be played: a deck with a card that cannot is not started.
+    const cardDraw = await track(seedGame({
+      code: roomCode("H"), ownerId: owner.id, status: "waiting", launched: false,
+      cards: STANDARD_CARDS.filter((card) => ["multiple_choice", "write_in", "ordering"].includes(card.type)),
+    }));
 
     const regular = await asHost(owner).patch(`/api/games/${hostAndPlay.id}`, { status: "active", hostPlaysAlong: true });
     assert.equal(regular.status, 200, JSON.stringify(regular.body));
     assert.equal(typeof regular.body.hostUserId, "number");
     assert.equal(regular.body.participantCount, 1);
 
-    const drawn = await asHost(owner).patch(`/api/games/${cardDraw.id}`, { status: "active", hostPlaysAlong: true });
-    assert.equal(drawn.status, 200, JSON.stringify(drawn.body));
-    assert.equal(drawn.body.hostUserId ?? null, null);
-    assert.equal(drawn.body.participantCount, 0);
-    assert.equal(drawn.body.playMode, "card_draw");
+    // Starting a Card Draw game is switched off unless the server turns it on.
+    const held = await asHost(owner).patch(`/api/games/${cardDraw.id}`, { status: "active", hostPlaysAlong: true });
+    assert.equal(held.status, 409, JSON.stringify(held.body));
+    assert.equal(held.body.code, "card_draw_launch_unavailable");
+
+    process.env.CARD_DRAW_SETUP_ENABLED = "true";
+    process.env.CARD_DRAW_LAUNCH_ENABLED = "true";
+    try {
+      const drawn = await asHost(owner).patch(`/api/games/${cardDraw.id}`, { status: "active", hostPlaysAlong: true });
+      assert.equal(drawn.status, 200, JSON.stringify(drawn.body));
+      assert.equal(drawn.body.hostUserId ?? null, null);
+      assert.equal(drawn.body.hostPlaysAlong, false);
+      assert.equal(drawn.body.participantCount, 0);
+      assert.equal(drawn.body.playMode, "card_draw");
+    } finally {
+      delete process.env.CARD_DRAW_SETUP_ENABLED;
+      delete process.env.CARD_DRAW_LAUNCH_ENABLED;
+    }
   });
 });

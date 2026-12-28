@@ -1,6 +1,10 @@
 import * as zod from "zod";
 import type {
+  CardDrawAvailability,
+  CardDrawDeck,
+  CardDrawDeckInput,
   CardDrawHostView,
+  CardDrawLobby,
   CardDrawPlayerView,
   CardDrawSubmissionAck,
 } from "./generated/types";
@@ -46,6 +50,12 @@ export const CardDrawQuestionSchema = zod.object({
 
 // ── Player ───────────────────────────────────────────────────────────────────
 
+/** One player's own award for a revealed card, and their own total. */
+export const CardDrawPlayerResultSchema = zod.object({
+  points: zod.number(),
+  totalScore: zod.number(),
+});
+
 export const CardDrawPlayerRoundSchema = zod.object({
   roundId: zod.number(),
   roundNumber: zod.number(),
@@ -55,6 +65,8 @@ export const CardDrawPlayerRoundSchema = zod.object({
   // null: nothing sent yet. Empty: the player passed, or sent nothing before
   // the host locked the card.
   submittedAnswer: zod.string().nullable(),
+  // null until the host reveals the card.
+  result: CardDrawPlayerResultSchema.nullable(),
 });
 
 /** A player's view. The same shape before and after the reveal. */
@@ -184,6 +196,70 @@ export const CardDrawSubmitBody = zod.union([
   zod.object({ pass: zod.literal(true) }).strict(),
 ]);
 
+// ── Setup: availability, the deck and the lobby ─────────────────────────────
+
+/** GET /api/card-draw/availability */
+export const CardDrawAvailabilitySchema = zod.object({
+  setup: zod.boolean(),
+  launch: zod.boolean(),
+});
+
+/** One physical card: the number printed on it and the question it holds. */
+export const CardDrawDeckCardSchema = zod.object({
+  cardNumber: zod.number().int(),
+  questionId: zod.number().int(),
+});
+
+/** A question that may be given a card number. Never its answer key. */
+export const CardDrawDeckQuestionSchema = zod.object({
+  questionId: zod.number().int(),
+  questionText: zod.string(),
+  questionType: zod.string(),
+  playable: zod.boolean(),
+});
+
+/** GET and PUT /api/games/:gameId/card-draw/deck — what the host's editor gets. */
+export const CardDrawDeckSchema = zod.object({
+  gameId: zod.number().int(),
+  enabled: zod.boolean(),
+  editable: zod.boolean(),
+  maxCards: zod.number().int(),
+  maxCardNumber: zod.number().int(),
+  cards: zod.array(CardDrawDeckCardSchema),
+  questions: zod.array(CardDrawDeckQuestionSchema),
+});
+
+/** Most entries a deck request may carry, before the game's own limit applies. */
+export const CARD_DRAW_DECK_BODY_MAX_CARDS = 200;
+
+/**
+ * PUT /api/games/:gameId/card-draw/deck — turn Card Draw on or off for a
+ * draft game and replace its card numbers. Whether the numbers are in range
+ * and used once is decided by the server's deck rules, not here.
+ */
+export const CardDrawDeckBody = zod.object({
+  enabled: zod.boolean(),
+  cards: zod.array(zod.object({
+    cardNumber: zod.number().int(),
+    questionId: zod.number().int().positive(),
+  }).strict()).max(CARD_DRAW_DECK_BODY_MAX_CARDS),
+}).strict();
+
+/** GET /api/games/:gameId/card-draw/lobby — who has joined, and no answers. */
+export const CardDrawLobbySchema = zod.object({
+  gameId: zod.number().int(),
+  topic: zod.string(),
+  status: zod.enum(["waiting", "active", "completed"]),
+  accessCode: zod.string().nullable(),
+  cardNumbers: zod.array(zod.number().int()),
+  deckReady: zod.boolean(),
+  launchAvailable: zod.boolean(),
+  players: zod.array(zod.object({
+    userId: zod.number().int(),
+    name: zod.string(),
+  })),
+});
+
 // ── Keep runtime validation and the generated types in step ─────────────────
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -200,6 +276,17 @@ const hostViewMatchesGeneratedType: Same<
   zod.infer<typeof CardDrawHostViewSchema>,
   CardDrawHostView
 > = true;
+const availabilityMatchesGeneratedType: Same<
+  zod.infer<typeof CardDrawAvailabilitySchema>,
+  CardDrawAvailability
+> = true;
+const deckMatchesGeneratedType: Same<zod.infer<typeof CardDrawDeckSchema>, CardDrawDeck> = true;
+const deckBodyMatchesGeneratedType: Same<zod.infer<typeof CardDrawDeckBody>, CardDrawDeckInput> = true;
+const lobbyMatchesGeneratedType: Same<zod.infer<typeof CardDrawLobbySchema>, CardDrawLobby> = true;
+void availabilityMatchesGeneratedType;
+void deckMatchesGeneratedType;
+void deckBodyMatchesGeneratedType;
+void lobbyMatchesGeneratedType;
 void playerViewMatchesGeneratedType;
 void submissionAckMatchesGeneratedType;
 void hostViewMatchesGeneratedType;

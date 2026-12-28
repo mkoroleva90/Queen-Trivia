@@ -508,6 +508,253 @@ export const COPY = {
     finishNeedsConfirmation: "Some cards haven't been played. Confirm to finish the game now.",
     /** The host tried to end a live Card Draw game any other way than Finish. */
     finishWithFinish:  'Use Finish to end a Card Draw game.',
+    /** Card Draw setup is switched off on this server. */
+    unavailable:       "Card Draw isn't available yet.",
+    /** The host tried to start a Card Draw game while starting is switched off. */
+    launchUnavailable: "Card Draw games can't be started yet.",
+    /** The host tried to change card numbers after the game went live. */
+    deckLocked:        "This game's cards are set. Card numbers can't be changed now.",
+    /** Two cards were given the same number. */
+    duplicateCardNumber:   'Each card needs its own number.',
+    /** One question was put on two cards. */
+    duplicateCardQuestion: 'A question can only be on one card.',
+    /** A card number is not a whole number in range. */
+    invalidCardNumber: (max: number) => `Card numbers are whole numbers from 1 to ${max}.`,
+    /** The deck holds more cards than a game can have. */
+    tooManyCards:      (max: number) => `A game can have up to ${max} cards.`,
+    /** A card points at a question that is not in this game. */
+    cardQuestionNotFound: "That question isn't in this game.",
+    /** A card holds a question type Card Draw cannot run. */
+    cardTypeNotSupported: 'Cards can be multiple choice, write-in or ordering questions.',
+    /** The host tried to start a Card Draw game that has no cards. */
+    deckEmpty:         'Give at least one question a card number before starting.',
+    /** The host tried to turn on Card Draw for a game the host already plays in. */
+    hostAlreadyPlays:  "This game already has its host as a player, so it can't use Card Draw.",
+  },
+
+  /**
+   * Card Draw setup — the opt-in on the run-mode screen, the card numbers in
+   * the game editor and the lobby, on BOTH web and mobile. Shown only while
+   * Card Draw setup is switched on for the server.
+   * Wording must be identical on both platforms — always read these keys.
+   */
+  cardDrawSetup: {
+    // ── Run-mode screen ──
+    /** Label of the Card Draw switch under the run-mode options. */
+    optInLabel:      'Card Draw',
+    /** What the Card Draw switch does. */
+    optInDesc:       'Someone draws a numbered card. You tap its number and everyone answers that card together.',
+    /** Shown once Card Draw is switched on: why Host & play is not offered. */
+    hostOnlyNote:    "Card Draw is Host only. You run the cards and don't appear in the standings.",
+    // ── Ready-to-go-live screen ──
+    /** Mode description on the ready screen for a Card Draw game. */
+    readyDesc:       'Card Draw. Give your questions card numbers, then open the lobby.',
+    /** Primary button on the ready screen for a Card Draw game. */
+    setUpCardsBtn:   'Set up cards',
+    /** Card Draw could not be switched on for the game just created. */
+    enableFailed:    "Couldn't turn on Card Draw for this game. Please try again from the game editor.",
+    // ── Card numbers (game editor) ──
+    /** Heading of the Card Draw panel in the game editor. */
+    panelTitle:      'Card Draw',
+    /** Under the heading while Card Draw is off. */
+    panelOff:        'Turn this on to run the game with numbered cards.',
+    /** Under the heading while Card Draw is on. */
+    panelOn:         (maxCards: number, maxNumber: number) =>
+                       `Match each question to the number printed on its card. Up to ${maxCards} cards, numbered 1 to ${maxNumber}.`,
+    /** Accessible name of the on/off switch. */
+    switchLabel:     'Use Card Draw for this game',
+    /** Accessible name of one question's card-number field. `n` is the question's position. */
+    cardNumberLabel: (n: number) => `Card number for question ${n}`,
+    /** Placeholder of an empty card-number field. */
+    cardNumberPlaceholder: 'No card',
+    /** In place of the number field for a question type that cannot be a card. */
+    notSupported:    "Can't be a card",
+    /** Fills the next free numbers into every question that has none. */
+    numberInOrder:   'Number the rest',
+    /** Empties every card-number field. */
+    clearNumbers:    'Clear numbers',
+    /** How many questions have a card number. */
+    cardCount:       (n: number) => `${n} card${n === 1 ? '' : 's'}`,
+    /** Under a number that is on more than one question. `label` is the number as printed, e.g. "07". */
+    errDuplicate:    (label: string) => `Card ${label} is used more than once.`,
+    /** Under a number that is out of range or not a whole number. */
+    errRange:        (max: number) => `Use a whole number from 1 to ${max}.`,
+    /** Shown when more questions have numbers than a game can hold. */
+    errTooMany:      (max: number) => `A game can have up to ${max} cards.`,
+    /** Save button. */
+    saveBtn:         'Save cards',
+    /** Save button while the request is in flight. */
+    saving:          'Saving…',
+    /** Confirmation once the cards are saved. */
+    saved:           'Cards saved',
+    /** The cards could not be saved, and the server gave no reason. */
+    saveFailed:      "Couldn't save the cards. Please try again.",
+    /** The cards could not be loaded. */
+    loadFailed:      "Couldn't load the cards. Please try again.",
+    /** Shown in place of the number fields once the game is live. */
+    lockedNote:      "This game's cards are set. Card numbers can't be changed now.",
+    /** Lists the saved card numbers, e.g. "Cards: 02, 07, 15". */
+    cardList:        (labels: string) => `Cards: ${labels}`,
+    /** Opens the lobby. */
+    openLobbyBtn:    'Open lobby',
+    /** Shown next to Open lobby while there are unsaved changes. */
+    unsavedNote:     'Save your cards before opening the lobby.',
+    // ── Lobby ──
+    /** Screen title. */
+    lobbyTitle:      'Lobby',
+    /** Above the QR code. */
+    lobbyScan:       'Scan to join',
+    /** Above the room code. `site` is the address players type, e.g. "queen-trivia.com". */
+    lobbyEnterCode:  (site: string) => `Or go to ${site} and enter this code`,
+    /** Accessible description of the QR code. */
+    qrLabel:         'QR code that opens the join page for this game',
+    /** Heading of the list of players who have joined. */
+    lobbyPlayers:    'Players',
+    /** In place of the list while nobody has joined. */
+    lobbyNoPlayers:  'Waiting for players to join…',
+    /** The lobby could not be loaded. */
+    lobbyLoadFailed: "Couldn't load the lobby. Please try again.",
+    /** In place of the code and QR when the game has no room code. */
+    lobbyNoCode:     'This game has no room code.',
+    /** Start button. */
+    startBtn:        'Start Card Draw',
+    /** Start button while the request is in flight. */
+    starting:        'Starting…',
+    /** Under the Start button while starting is switched off. */
+    startUnavailable: "Card Draw games can't be started yet.",
+    /** Under the Start button while the game has no usable cards. */
+    startNeedsCards: 'Give at least one question a card number before starting.',
+    /** The game could not be started, and the server gave no reason. */
+    startFailed:     "Couldn't start the game. Please try again.",
+    /** Under the title once the game is live. */
+    lobbyLive:       'This game is live.',
+  },
+
+  /**
+   * Card Draw on a player's phone — the web player page (GamePlay.tsx) and
+   * the mobile player screen (app/game/[id].tsx). One card at a time, driven
+   * by the host. Nothing here ever states a correct answer.
+   * Wording must be identical on both platforms — always read these keys.
+   */
+  cardDrawPlay: {
+    /** The player has joined and the host has not started the game. */
+    lobbyTitle:      "You're in",
+    lobbyBody:       'The game will begin when the host starts it.',
+    /** The game is live and no card is in play. */
+    waitingTitle:    'Waiting for the next card',
+    waitingBody:     'The host is drawing a card. The question will appear here.',
+    /** Above the question: the number printed on the card in play. `label` is two digits, e.g. "07". */
+    cardLabel:       (label: string) => `Card ${label}`,
+    /** Under the answer controls of an open card. */
+    passBtn:         'Pass on this card',
+    /** Asked before a pass is sent: it cannot be taken back. */
+    passConfirm:     "Pass on this card? You can't answer it afterwards.",
+    passConfirmBtn:  'Yes, pass',
+    passCancelBtn:   'Keep answering',
+    /** The answer is on its way to the server. */
+    sending:         'Sending…',
+    /** The receipt: the player's answer is recorded and the card is still open. */
+    sentTitle:       'Answer sent',
+    sentBody:        'Waiting for everyone else. The host will lock answers soon.',
+    /** The receipt for a pass. */
+    passedTitle:     'You passed',
+    /** The host locked answers. */
+    lockedTitle:     'Answers are locked',
+    lockedBody:      'Waiting for the host to reveal this card.',
+    /** Label above what the player sent. */
+    yourAnswer:      'Your answer',
+    /** Shown in place of an answer when the player passed or sent nothing in time. */
+    noAnswer:        'No answer sent',
+    /** The host revealed the card: the player's own award for it. */
+    awardPoints:     (points: number) => `+${points} ${points === 1 ? 'point' : 'points'}`,
+    awardNone:       'No point for this card',
+    /** The player's own running total, shown only once a card is revealed. */
+    total:           (points: number) => `Your total: ${points} ${points === 1 ? 'point' : 'points'}`,
+    revealedBody:    'Waiting for the host to draw the next card.',
+    /** The answer did not reach the server. */
+    sendFailedTitle: "Your answer wasn't sent",
+    sendFailedBody:  'Check your connection, then try again.',
+    retryBtn:        'Try again',
+    /** The phone has lost its live connection to the game. */
+    reconnecting:    'Reconnecting…',
+    /** The host finished the game; the results page is about to open. */
+    finishedTitle:   'Game over',
+    finishedBody:    'Opening the results…',
+  },
+
+  /**
+   * Card Draw on the host's shared screen — the web admin live view and the
+   * mobile admin live screen. Everything shown follows the server's round:
+   * the number grid, the card in play, who has answered, then the results
+   * board. Nothing here ever states a correct answer.
+   * Wording must be identical on both platforms — always read these keys.
+   */
+  cardDrawHost: {
+    /** No card is in play: above the number grid. */
+    drawTitle:       'Draw a card',
+    drawBody:        'Tap the number on the card to open it for everyone.',
+    /** Every card has been played. The game still waits for Finish. */
+    allPlayedTitle:  'Every card has been played',
+    allPlayedBody:   'Finish the game to show the final results.',
+    /** Accessible names of a number in the grid. `label` is two digits, e.g. "07". */
+    openCardLabel:   (label: string) => `Open card ${label}`,
+    playedCardLabel: (label: string) => `Card ${label}, already played`,
+    /** Small tag on a number that has been played. */
+    playedTag:       'Played',
+    /** The room code, for a player who needs to get back in. */
+    roomCode:        'Room code',
+    /** How many players have answered the card in play, e.g. "4 of 5 answered". */
+    answered:        (count: number, players: number) => `${count} of ${players} answered`,
+    /** Beside a player's name while a card is open or locked. */
+    answeredTag:     'Answered',
+    waitingTag:      'Waiting',
+    /** Beside a player's name once answers are locked and they sent nothing. */
+    noAnswerTag:     'No answer',
+    noPlayers:       'No players have joined yet.',
+    /** Stops answers for the card in play. */
+    lockBtn:         'Lock answers',
+    /** Shown before locking while some players have not answered. */
+    lockWarnTitle:   (missing: number) =>
+      `${missing} ${missing === 1 ? "player hasn't" : "players haven't"} answered`,
+    lockWarnBody:    "Locking now counts them as passes. It can't be undone.",
+    lockConfirmBtn:  'Lock anyway',
+    lockCancelBtn:   'Keep waiting',
+    /** Answers are locked and not yet shown. */
+    lockedTitle:     'Answers are locked',
+    lockedBody:      'Reveal when everyone is ready to see the answers.',
+    /** Shows every answer and the points for this card. */
+    revealBtn:       'Reveal',
+    /** The results board for a revealed card. */
+    boardTitle:      'Results for this card',
+    colRank:         'Rank',
+    colPlayer:       'Player',
+    colAnswer:       'Answer',
+    colCard:         'This card',
+    colTotal:        'Total',
+    /** In the Answer column when the player passed or sent nothing in time. */
+    noAnswer:        'No answer',
+    /** Points for this card, e.g. "+1" or "0". */
+    pointChange:     (points: number) => (points > 0 ? `+${points}` : '0'),
+    /** Under the board: the official answers are kept for the end of the game. */
+    keyNote:         'Correct answers are shown in the final results.',
+    /** Puts the revealed card away and goes back to the numbers. */
+    drawNextBtn:     'Draw next',
+    /** Heading of the totals shown beside the number grid. */
+    standingsTitle:  'Standings',
+    points:          (points: number) => `${points} ${points === 1 ? 'pt' : 'pts'}`,
+    /** Ends the game. Offered between cards and on a revealed card. */
+    finishBtn:       'Finish game',
+    finishTitle:     'Finish the game?',
+    finishBody:      "Players will see the final results. It can't be undone.",
+    /** Finishing while some cards were never played. */
+    finishEarlyBody: (unplayed: number) =>
+      `${unplayed} ${unplayed === 1 ? "card hasn't" : "cards haven't"} been played. Players will see the final results now. It can't be undone.`,
+    finishConfirmBtn: 'Finish game',
+    finishCancelBtn:  'Keep playing',
+    /** A host action got no answer from the server. */
+    actionFailed:    "That didn't go through. Check the connection and try again.",
+    /** The screen has lost its live connection to the game. */
+    reconnecting:    'Reconnecting…',
   },
 
   /**

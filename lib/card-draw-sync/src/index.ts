@@ -379,3 +379,282 @@ export function createCardDrawSubmitter(options: CardDrawSubmitterOptions): Card
     },
   };
 }
+
+// ── The player's screen ──────────────────────────────────────────────────────
+//
+// What a player's phone shows in a Card Draw game, worked out from the
+// server's snapshot. Shared by the web app and the mobile app, so both show
+// the same thing at the same moment.
+
+/** The part of a player's snapshot the screen is built from. */
+export type CardDrawPlayerScreenSnapshot = {
+  phase: string;
+  round: {
+    roundId: number;
+    submittedAnswer: string | null;
+    result: { points: number; totalScore: number } | null;
+  } | null;
+};
+
+export type CardDrawPlayerStage =
+  /** Nothing from the server yet. */
+  | "loading"
+  /** No card is in play: the host is about to draw one. */
+  | "waiting"
+  /** A card is open and this player has not answered it. */
+  | "open"
+  /** A card is open and this player's answer or pass is recorded. */
+  | "submitted"
+  /** The host locked answers. */
+  | "locked"
+  /** The host revealed the card. */
+  | "revealed"
+  /** The game is over. */
+  | "completed";
+
+export type CardDrawPlayerScreen = {
+  stage: CardDrawPlayerStage;
+  /**
+   * What is recorded for this player on the card in play: null when nothing
+   * is, an empty string for a pass.
+   */
+  answer: string | null;
+  /** This player's own award and total. Only ever set once the card is revealed. */
+  result: { points: number; totalScore: number } | null;
+};
+
+/**
+ * @param snapshot   the player's latest snapshot, or null before the first one
+ * @param gameStatus the game's own status ("waiting", "active", "completed")
+ * @param receipt    what this device was told was recorded, which can arrive
+ *                   a moment before the snapshot that shows it
+ */
+export function cardDrawPlayerScreen(
+  snapshot: CardDrawPlayerScreenSnapshot | null,
+  gameStatus: string | undefined,
+  receipt: CardDrawRecorded | null = null,
+): CardDrawPlayerScreen {
+  if (gameStatus === "completed") return { stage: "completed", answer: null, result: null };
+  if (!snapshot) return { stage: "loading", answer: null, result: null };
+
+  const round = snapshot.round;
+  if (!round || snapshot.phase === "waiting_for_draw") return { stage: "waiting", answer: null, result: null };
+
+  const answer = round.submittedAnswer
+    ?? (receipt && receipt.roundId === round.roundId ? receipt.submittedAnswer : null);
+
+  if (snapshot.phase === "revealed") return { stage: "revealed", answer, result: round.result };
+  if (snapshot.phase === "locked") return { stage: "locked", answer, result: null };
+  if (snapshot.phase === "open") return { stage: answer === null ? "open" : "submitted", answer, result: null };
+  // A phase this app does not know: show nothing that could be acted on.
+  return { stage: "waiting", answer: null, result: null };
+}
+
+/** How a recorded answer is shown back to the player who sent it. */
+export type CardDrawAnswerShown =
+  /** A pass, or nothing sent before the lock. */
+  | { kind: "none" }
+  | { kind: "text"; text: string }
+  /** An ordering answer, first to last. */
+  | { kind: "list"; items: string[] };
+
+export function describeCardDrawAnswer(
+  answer: string | null,
+  questionType: string | undefined,
+): CardDrawAnswerShown {
+  if (answer === null || answer.trim() === "") return { kind: "none" };
+  if (questionType === "ordering") {
+    const items = answer.split("|").map((item) => item.trim()).filter((item) => item !== "");
+    if (items.length > 0) return { kind: "list", items };
+  }
+  return { kind: "text", text: answer };
+}
+
+/** An answer or pass that did not reach the server. */
+export type CardDrawFailedAttempt = {
+  roundId: number;
+  submission: CardDrawSubmission;
+  /**
+   * The server's own words when it refused the answer. Null when the request
+   * never got an answer at all, which is when sending it again can help.
+   */
+  message: string | null;
+};
+
+/**
+ * The failed attempt the screen should still be offering to retry: only
+ * while the same card is open and nothing is recorded for it. Once the card
+ * has moved on, or the answer turned out to be recorded, there is nothing to
+ * retry.
+ */
+export function cardDrawPendingRetry(
+  failed: CardDrawFailedAttempt | null,
+  snapshot: CardDrawPlayerScreenSnapshot | null,
+  screen: CardDrawPlayerScreen,
+): CardDrawFailedAttempt | null {
+  if (!failed || screen.stage !== "open") return null;
+  return snapshot?.round?.roundId === failed.roundId ? failed : null;
+}
+
+/**
+ * The server's wording for a refused answer, read from the error the apps'
+ * fetch helper throws. Null when there was no answer from the server (the
+ * connection dropped) or it gave no wording.
+ */
+export function cardDrawSubmitErrorMessage(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null;
+  const { status, data } = error as { status?: unknown; data?: unknown };
+  if (typeof status !== "number" || status < 400 || status >= 500) return null;
+  if (typeof data !== "object" || data === null) return null;
+  const message = (data as { error?: unknown }).error;
+  return typeof message === "string" && message.trim() !== "" ? message : null;
+}
+
+// ── The shared host screen ───────────────────────────────────────────────────
+//
+// What the host's screen shows in a Card Draw game, worked out from the
+// server's snapshot. Shared by the web app and the mobile app. Nothing here is
+// kept on the device: the card in play, who has answered and every total come
+// from the snapshot, so a reload lands on the same screen.
+
+/** The part of a host's snapshot the screen is built from. */
+export type CardDrawHostScreenSnapshot = {
+  phase: string;
+  cards: Array<{ cardNumber: number; played: boolean }>;
+  round: {
+    roundId: number;
+    cardNumber: number;
+    submissions: Array<{ userId: number }>;
+    results: Array<{ userId: number; userName: string; submittedAnswer: string | null; points: number }> | null;
+  } | null;
+  standings: Array<{ userId: number; userName: string; totalPoints: number; rank: number }>;
+};
+
+export type CardDrawHostStage =
+  /** Nothing from the server yet. */
+  | "loading"
+  /** No card is in play: the number grid. */
+  | "draw"
+  /** A card is open and players are answering. */
+  | "open"
+  /** Answers are locked and not yet shown. */
+  | "locked"
+  /** The card is revealed: the results board. */
+  | "revealed";
+
+/** One line of the results board for a revealed card. */
+export type CardDrawBoardRow = {
+  userId: number;
+  userName: string;
+  /** What the player sent. Null when they passed or sent nothing in time. */
+  answer: string | null;
+  /** Points for this card. */
+  points: number;
+  /** The player's total after this card. */
+  totalPoints: number;
+  rank: number;
+};
+
+export type CardDrawHostScreen = {
+  stage: CardDrawHostStage;
+  /** Every card in the deck, lowest number first. */
+  cards: Array<{ cardNumber: number; played: boolean }>;
+  /** Cards that have not been opened yet. */
+  unplayedCards: number;
+  /** The number on the card in play, or null between cards. */
+  cardNumber: number | null;
+  /** Every player, in the order the server lists them, and whether they have answered the card in play. */
+  players: Array<{ userId: number; userName: string; answered: boolean }>;
+  answeredCount: number;
+  playerCount: number;
+  /** Players who have not answered the card in play. */
+  missingCount: number;
+  /** The results board. Only ever set once the card is revealed. */
+  board: CardDrawBoardRow[] | null;
+};
+
+/**
+ * How many numbers go on one row of the grid. A small deck gets fewer, larger
+ * numbers; a full deck of 18 still fits a tablet without scrolling.
+ */
+export function cardDrawGridColumns(cardCount: number): 3 | 4 | 5 {
+  if (cardCount <= 6) return 3;
+  if (cardCount <= 12) return 4;
+  return 5;
+}
+
+export function cardDrawHostScreen(snapshot: CardDrawHostScreenSnapshot | null): CardDrawHostScreen {
+  if (!snapshot) {
+    return {
+      stage: "loading", cards: [], unplayedCards: 0, cardNumber: null,
+      players: [], answeredCount: 0, playerCount: 0, missingCount: 0, board: null,
+    };
+  }
+
+  const round = snapshot.round;
+  const stage: CardDrawHostStage =
+    !round || snapshot.phase === "waiting_for_draw" ? "draw"
+      : snapshot.phase === "open" ? "open"
+        : snapshot.phase === "locked" ? "locked"
+          : snapshot.phase === "revealed" ? "revealed"
+            // A phase this app does not know: offer nothing that could be acted on.
+            : "loading";
+
+  const cards = [...snapshot.cards]
+    .map(({ cardNumber, played }) => ({ cardNumber, played }))
+    .sort((a, b) => a.cardNumber - b.cardNumber);
+
+  const inPlay = stage === "open" || stage === "locked" || stage === "revealed" ? round : null;
+  const answeredIds = new Set((inPlay?.submissions ?? []).map((submission) => submission.userId));
+  const players = snapshot.standings.map(({ userId, userName }) => ({
+    userId,
+    userName,
+    answered: answeredIds.has(userId),
+  }));
+  const answeredCount = players.filter((player) => player.answered).length;
+
+  // The board needs both halves: what was sent for this card, and the totals.
+  let board: CardDrawBoardRow[] | null = null;
+  if (stage === "revealed" && inPlay?.results) {
+    const standingById = new Map(snapshot.standings.map((standing) => [standing.userId, standing] as const));
+    board = inPlay.results
+      .flatMap((result, order) => {
+        const standing = standingById.get(result.userId);
+        if (!standing) return [];
+        const sent = result.submittedAnswer;
+        return [{
+          order,
+          row: {
+            userId: result.userId,
+            userName: result.userName,
+            answer: sent === null || sent.trim() === "" ? null : sent,
+            points: result.points,
+            totalPoints: standing.totalPoints,
+            rank: standing.rank,
+          },
+        }];
+      })
+      .sort((a, b) => a.row.rank - b.row.rank || a.order - b.order)
+      .map(({ row }) => row);
+  }
+
+  return {
+    stage,
+    cards,
+    unplayedCards: cards.filter((card) => !card.played).length,
+    cardNumber: inPlay?.cardNumber ?? null,
+    players,
+    answeredCount,
+    playerCount: players.length,
+    missingCount: players.length - answeredCount,
+    board,
+  };
+}
+
+/**
+ * The server's wording for a host action it refused, read from the error the
+ * apps' fetch helper throws. Null when there was no answer from the server.
+ */
+export function cardDrawHostErrorMessage(error: unknown): string | null {
+  return cardDrawSubmitErrorMessage(error);
+}

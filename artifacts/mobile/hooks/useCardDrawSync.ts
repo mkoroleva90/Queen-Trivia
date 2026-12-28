@@ -8,7 +8,8 @@
  * twin is artifacts/trivia-game/src/hooks/useCardDrawSync.ts — keep the two
  * in step.
  *
- * No screen uses these hooks yet.
+ * The player hook drives the Card Draw player screen, and the host hook the
+ * host's shared screen.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -150,6 +151,9 @@ export function useCardDrawHostSync(
 export function useCardDrawPlayerSync(gameId: number | null, callbacks: GameCallbacks = {}) {
   const { snapshot, connected, syncRef, refresh } = useCardDrawSnapshot<CardDrawPlayerView>(gameId, 'player', callbacks);
   const [submitting, setSubmitting] = useState(false);
+  // What this device was last told was recorded. It can arrive a moment
+  // before the snapshot that shows it.
+  const [receipt, setReceipt] = useState<CardDrawRecorded | null>(null);
 
   const submitter = useMemo(
     () => gameId
@@ -173,7 +177,9 @@ export function useCardDrawPlayerSync(gameId: number | null, callbacks: GameCall
       if (!submitter) throw new CardDrawSubmitRefused('no_round');
       setSubmitting(true);
       try {
-        return await submitter.submit(submission);
+        const recorded = await submitter.submit(submission);
+        setReceipt(recorded);
+        return recorded;
       } finally {
         setSubmitting(false);
         // Whatever happened, show what the server now holds.
@@ -186,5 +192,5 @@ export function useCardDrawPlayerSync(gameId: number | null, callbacks: GameCall
   // Read during render: it follows the snapshot, which is state.
   const canSubmit = snapshot !== null && !submitting && (submitter?.canSubmit() ?? false);
 
-  return { snapshot, connected, refresh, submit, submitting, canSubmit };
+  return { snapshot, connected, refresh, submit, submitting, canSubmit, receipt };
 }

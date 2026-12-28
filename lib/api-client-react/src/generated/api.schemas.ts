@@ -718,7 +718,15 @@ export interface CardDrawQuestion {
 }
 
 /**
- * The active round as one player sees it. Their own submission only; no points, correctness or other players' answers.
+ * What one player was awarded for a revealed card, and their own total. Never the official answer or anything about another player.
+ */
+export interface CardDrawPlayerResult {
+  points: number;
+  totalScore: number;
+}
+
+/**
+ * The active round as one player sees it. Their own submission only, and after the host reveals the card their own award and total; never the official answer or other players' answers.
  */
 export interface CardDrawPlayerRound {
   roundId: number;
@@ -728,10 +736,11 @@ export interface CardDrawPlayerRound {
   question: CardDrawQuestion | null;
   /** @nullable */
   submittedAnswer: string | null;
+  result: CardDrawPlayerResult | null;
 }
 
 /**
- * A player's view of a Card Draw game. Identical in shape before and after the reveal.
+ * A player's view of a Card Draw game. Identical in shape before and after the reveal; the round's result is null until the host reveals the card.
  */
 export interface CardDrawPlayerView {
   gameId: number;
@@ -817,6 +826,82 @@ export interface CardDrawHostView {
   cards: CardDrawHostCard[];
   round: CardDrawHostRound | null;
   standings: CardDrawHostStanding[];
+}
+
+/**
+ * Whether Card Draw can be set up, and whether a Card Draw game can be started, on this server.
+ */
+export interface CardDrawAvailability {
+  setup: boolean;
+  launch: boolean;
+}
+
+/**
+ * One physical card. The number printed on it, and the question it holds.
+ */
+export interface CardDrawDeckCard {
+  cardNumber: number;
+  questionId: number;
+}
+
+/**
+ * A question that may be given a card number. Carries no answer key.
+ */
+export interface CardDrawDeckQuestion {
+  questionId: number;
+  questionText: string;
+  questionType: string;
+  playable: boolean;
+}
+
+/**
+ * A game's Card Draw setup. The questions are listed only while the deck can still be edited.
+ */
+export interface CardDrawDeck {
+  gameId: number;
+  enabled: boolean;
+  editable: boolean;
+  maxCards: number;
+  maxCardNumber: number;
+  cards: CardDrawDeckCard[];
+  questions: CardDrawDeckQuestion[];
+}
+
+/**
+ * Turns Card Draw on or off for a draft game and replaces its card numbers.
+ */
+export interface CardDrawDeckInput {
+  enabled: boolean;
+  cards: CardDrawDeckCard[];
+}
+
+export interface CardDrawLobbyPlayer {
+  userId: number;
+  name: string;
+}
+
+export type CardDrawLobbyStatus = typeof CardDrawLobbyStatus[keyof typeof CardDrawLobbyStatus];
+
+
+export const CardDrawLobbyStatus = {
+  waiting: 'waiting',
+  active: 'active',
+  completed: 'completed',
+} as const;
+
+/**
+ * The host's lobby for a Card Draw game. Who has joined, and nothing about answers.
+ */
+export interface CardDrawLobby {
+  gameId: number;
+  topic: string;
+  status: CardDrawLobbyStatus;
+  /** @nullable */
+  accessCode: string | null;
+  cardNumbers: number[];
+  deckReady: boolean;
+  launchAvailable: boolean;
+  players: CardDrawLobbyPlayer[];
 }
 
 export type ListGamesParams = {

@@ -6,8 +6,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+    CARD_DRAW_MAX_CARD_NUMBER,
+    CARD_DRAW_MAX_CARDS,
     CARD_DRAW_WRITE_IN_MAX_LENGTH,
+    cardDrawAvailability,
     checkCardDrawAnswer,
+    checkCardDrawDeck,
     isCardDrawAnswerCorrect,
     isPlayableCardDrawQuestion,
     rankCardDrawStandings,
@@ -182,5 +186,79 @@ describe("isCardDrawAnswerCorrect", () => {
         };
         // An exact match would be correct under self-paced grading; here the type is refused outright.
         assert.equal(await isCardDrawAnswerCorrect(essay, "Tall"), false);
+    });
+});
+
+describe("cardDrawAvailability", () => {
+    it("is off unless the server says otherwise", () => {
+        assert.deepEqual(cardDrawAvailability({}), { setup: false, launch: false });
+    });
+
+    it("turns setup on by itself, and starting only together with setup", () => {
+        assert.deepEqual(cardDrawAvailability({ CARD_DRAW_SETUP_ENABLED: "true" }), { setup: true, launch: false });
+        assert.deepEqual(cardDrawAvailability({ CARD_DRAW_LAUNCH_ENABLED: "true" }), { setup: false, launch: false });
+        assert.deepEqual(
+            cardDrawAvailability({ CARD_DRAW_SETUP_ENABLED: "true", CARD_DRAW_LAUNCH_ENABLED: "true" }),
+            { setup: true, launch: true },
+        );
+    });
+
+    it("takes nothing but the word true", () => {
+        for (const value of ["1", "yes", "TRUE", "on", " true", ""]) {
+            assert.deepEqual(
+                cardDrawAvailability({ CARD_DRAW_SETUP_ENABLED: value, CARD_DRAW_LAUNCH_ENABLED: value }),
+                { setup: false, launch: false },
+                JSON.stringify(value),
+            );
+        }
+    });
+});
+
+describe("checkCardDrawDeck", () => {
+    const deck = (...cards: Array<[number, number]>) => cards.map(([cardNumber, questionId]) => ({ cardNumber, questionId }));
+
+    it("accepts the test deck: 02, 07 and 15", () => {
+        assert.equal(checkCardDrawDeck(deck([2, 101], [7, 102], [15, 103])), null);
+        // In any order, and with no cards at all.
+        assert.equal(checkCardDrawDeck(deck([15, 103], [2, 101], [7, 102])), null);
+        assert.equal(checkCardDrawDeck([]), null);
+    });
+
+    it("holds 18 cards and no more", () => {
+        assert.equal(CARD_DRAW_MAX_CARDS, 18);
+        const cards = Array.from({ length: 19 }, (_, index): [number, number] => [index + 1, 200 + index]);
+        assert.equal(checkCardDrawDeck(deck(...cards.slice(0, 18))), null);
+        assert.deepEqual(checkCardDrawDeck(deck(...cards)), { reason: "too_many_cards" });
+    });
+
+    it("refuses a number that is used twice, naming it once", () => {
+        assert.deepEqual(
+            checkCardDrawDeck(deck([7, 101], [2, 102], [7, 103], [7, 104], [2, 105])),
+            { reason: "duplicate_card_number", cardNumbers: [2, 7] },
+        );
+    });
+
+    it("refuses one question on two cards", () => {
+        assert.deepEqual(
+            checkCardDrawDeck(deck([2, 101], [7, 101])),
+            { reason: "duplicate_card_question", questionIds: [101] },
+        );
+    });
+
+    it("refuses numbers that are not whole or not from 1 to 99", () => {
+        assert.equal(CARD_DRAW_MAX_CARD_NUMBER, 99);
+        assert.equal(checkCardDrawDeck(deck([1, 101], [99, 102])), null);
+        assert.deepEqual(
+            checkCardDrawDeck(deck([0, 101], [7, 102], [100, 103], [2.5, 104], [-3, 105])),
+            { reason: "invalid_card_number", cardNumbers: [0, 100, 2.5, -3] },
+        );
+        assert.deepEqual(checkCardDrawDeck(deck([Number.NaN, 101])).reason, "invalid_card_number");
+    });
+
+    it("reports a bad number before a repeated one", () => {
+        assert.deepEqual(
+            checkCardDrawDeck(deck([7, 101], [7, 102], [0, 103])),
+            { reason: "invalid_card_number", cardNumbers: [0] },
+        );
     });
 });

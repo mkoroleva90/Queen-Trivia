@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -39,6 +39,7 @@ import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from '@/components
 import { COPY } from '@workspace/copy';
 import { CrownMark } from '@/components/CrownMark';
 import { API_BASE_URL } from '@/lib/apiBase';
+import { setCardDrawEnabled, useCardDrawAvailability } from '@/lib/cardDrawSetupApi';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -233,6 +234,10 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
   const [setupResult, setSetupResult] = useState<SetupResult | null>(null);
   const [playAlong, setPlayAlong] = useState(false);
   const [runMode, setRunMode] = useState<RunMode | null>(null);
+  // Card Draw opt-in. Offered only while Card Draw setup is switched on.
+  const cardDrawAvailability = useCardDrawAvailability();
+  const [cardDraw, setCardDraw] = useState(false);
+  const cardDrawSynced = useRef<{ gameId: number; enabled: boolean } | null>(null);
   const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
   const [joinTitleError, setJoinTitleError] = useState<string | null>(null);
   const [showQuestionReview, setShowQuestionReview] = useState(false);
@@ -362,8 +367,30 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
     }
   };
 
+  // Keep the game in step with the Card Draw choice made on the run-mode
+  // screen, from the moment the game exists.
+  const createdGameId = setupResult?.game.id ?? null;
+  useEffect(() => {
+    if (createdGameId === null || !cardDrawAvailability.setup) return;
+    const synced = cardDrawSynced.current?.gameId === createdGameId ? cardDrawSynced.current.enabled : false;
+    if (synced === cardDraw) return;
+    cardDrawSynced.current = { gameId: createdGameId, enabled: cardDraw };
+    setCardDrawEnabled(createdGameId, cardDraw)
+      .then(() => qc.invalidateQueries({ queryKey: getListGamesQueryKey() }))
+      .catch(() => {
+        cardDrawSynced.current = { gameId: createdGameId, enabled: !cardDraw };
+        setCardDraw(!cardDraw);
+        Alert.alert(COPY.common.error, COPY.cardDrawSetup.enableFailed);
+      });
+  }, [createdGameId, cardDraw, cardDrawAvailability.setup]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const goLive = async () => {
     if (!setupResult) return;
+    // A Card Draw game is started from its lobby, once its cards have numbers.
+    if (cardDraw) {
+      router.push(`/admin/${setupResult.game.id}`);
+      return;
+    }
     setSetupError('');
     try {
       await updateGame.mutateAsync({
@@ -381,6 +408,7 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
     setSetupResult(null);
     setPlayAlong(false);
     setRunMode(null);
+    setCardDraw(false);
     setBuildStage('runMode');
     setJoinCodeError(null);
     setJoinTitleError(null);
@@ -457,6 +485,11 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
       const game = await createGame.mutateAsync({
         data: { topic: topic.trim(), difficulty: 'medium', createdByAdmin: true },
       });
+      // This path goes straight to the editor, so the Card Draw choice is saved here.
+      if (cardDraw && cardDrawAvailability.setup) {
+        await setCardDrawEnabled(game.id, true)
+          .catch(() => Alert.alert(COPY.common.error, COPY.cardDrawSetup.enableFailed));
+      }
       invalidate(game.id);
       resetSetup();
       setSource('opentdb');
@@ -699,6 +732,11 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
 
   const handlePublish = async () => {
     if (!selectedGame) return;
+    // A Card Draw game is Host only and is started from its lobby.
+    if (selectedGame.playMode === 'card_draw') {
+      router.push(`/admin/card-draw/${selectedGame.id}`);
+      return;
+    }
     try {
       await updateGame.mutateAsync({ gameId: selectedGame.id, data: { status: 'active', hostPlaysAlong: buildPlayAlong } });
       invalidate(selectedGame.id);
@@ -763,10 +801,10 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
           </View>
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={s.rtglModeTitle}>
-              {playAlong ? COPY.runMode.hostPlayLabel : COPY.runMode.hostOnlyLabel}
+              {cardDraw ? COPY.cardDrawSetup.optInLabel : playAlong ? COPY.runMode.hostPlayLabel : COPY.runMode.hostOnlyLabel}
             </Text>
             <Text style={s.rtglModeDesc}>
-              {playAlong ? COPY.readyToGoLive.hostPlayDesc : COPY.readyToGoLive.hostOnlyDesc}
+              {cardDraw ? COPY.cardDrawSetup.readyDesc : playAlong ? COPY.readyToGoLive.hostPlayDesc : COPY.readyToGoLive.hostOnlyDesc}
             </Text>
           </View>
           <Pressable
@@ -783,21 +821,23 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
           </Pressable>
         </View>
 
-        <Pressable
-          style={s.rtglOutlineBtn}
-          onPress={() => { setBuildPlayAlong(playAlong); setShowQuestionReview(true); }}
-        >
-          <Text style={s.rtglOutlineBtnText}>{COPY.readyToGoLive.reviewBtn}</Text>
-        </Pressable>
+        {!cardDraw && (
+          <Pressable
+            style={s.rtglOutlineBtn}
+            onPress={() => { setBuildPlayAlong(playAlong); setShowQuestionReview(true); }}
+          >
+            <Text style={s.rtglOutlineBtnText}>{COPY.readyToGoLive.reviewBtn}</Text>
+          </Pressable>
+        )}
 
         <Pressable
           style={[s.rtglGoLiveBtn, { opacity: updateGame.isPending ? 0.6 : 1 }]}
           onPress={goLive}
           disabled={updateGame.isPending}
         >
-          <Ionicons name="play" size={16} color="#fff" />
+          {!cardDraw && <Ionicons name="play" size={16} color="#fff" />}
           <Text style={s.rtglGoLiveText}>
-            {updateGame.isPending ? COPY.build.goingLive : COPY.readyToGoLive.goLiveBtn}
+            {cardDraw ? COPY.cardDrawSetup.setUpCardsBtn : updateGame.isPending ? COPY.build.goingLive : COPY.readyToGoLive.goLiveBtn}
           </Text>
         </Pressable>
 
@@ -843,6 +883,13 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
                 value={runMode}
                 onSelect={setRunMode}
                 onBack={onExitBuild}
+                cardDraw={cardDrawAvailability.setup
+                  ? {
+                      value: cardDraw,
+                      // Card Draw is Host only.
+                      onChange: (value) => { setCardDraw(value); if (value) setRunMode('hostOnly'); },
+                    }
+                  : undefined}
                 onContinue={() => {
                   setPlayAlong(runMode === 'hostPlay');
                   setBuildStage(setupResult ? 'joinCode' : 'form');
@@ -1269,6 +1316,7 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
                 {selectedGame && questions.length > 0 && (
                   selectedGame.status === 'waiting' ? (
                     <>
+                      {selectedGame.playMode !== 'card_draw' && (
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: colors.border, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 12, backgroundColor: buildPlayAlong ? colors.primary + '10' : 'transparent' }}>
                         <View style={{ flex: 1, marginRight: 12 }}>
                           <Text style={{ fontSize: 15, fontFamily: 'Manrope_700Bold', color: colors.foreground, marginBottom: 3 }}>{COPY.hostPlayAlong.playAlongLabel}</Text>
@@ -1281,6 +1329,7 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
                           thumbColor={buildPlayAlong ? colors.primary : colors.mutedForeground}
                         />
                       </View>
+                      )}
                       <Pressable
                         style={[s.primaryBtn, { backgroundColor: colors.secondary, opacity: updateGame.isPending ? 0.7 : 1 }]}
                         onPress={handlePublish}

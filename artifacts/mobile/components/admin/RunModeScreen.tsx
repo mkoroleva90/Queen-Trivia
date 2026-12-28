@@ -1,4 +1,4 @@
-import { View, Pressable, StyleSheet } from 'react-native';
+import { View, Pressable, StyleSheet, Switch } from 'react-native';
 import { Text } from '@/components/ThemedText';
 import { Ionicons } from '@expo/vector-icons';
 import { COPY } from '@workspace/copy';
@@ -14,6 +14,12 @@ type Props = {
   onBack: () => void;
   /** Called when the host confirms their choice. */
   onContinue: () => void;
+  /**
+   * The Card Draw opt-in. Left out while Card Draw setup is switched off, and
+   * then this screen is exactly as it was. Card Draw is Host only, so while
+   * it is on, Host & play cannot be picked.
+   */
+  cardDraw?: { value: boolean; onChange: (value: boolean) => void };
 };
 
 const OPTIONS: Array<{ mode: RunMode; label: string; desc: string }> = [
@@ -26,7 +32,7 @@ const OPTIONS: Array<{ mode: RunMode; label: string; desc: string }> = [
  * before the join-code step. Design-handoff "1c" treatment: stacked
  * radio-list rows with a full-width Continue button.
  */
-export function RunModeScreen({ value, onSelect, onBack, onContinue }: Props) {
+export function RunModeScreen({ value, onSelect, onBack, onContinue, cardDraw }: Props) {
   return (
     <View style={s.container}>
       <Pressable
@@ -48,14 +54,17 @@ export function RunModeScreen({ value, onSelect, onBack, onContinue }: Props) {
       <View style={s.list}>
         {OPTIONS.map(({ mode, label, desc }) => {
           const selected = value === mode;
+          const unavailable = mode === 'hostPlay' && cardDraw?.value === true;
           return (
             <Pressable
               key={mode}
               onPress={() => onSelect(mode)}
+              disabled={unavailable}
               accessibilityRole="radio"
-              accessibilityState={{ selected }}
+              accessibilityState={{ selected, disabled: unavailable }}
               style={[
                 s.row,
+                unavailable ? { opacity: 0.4 } : null,
                 selected
                   ? {
                       backgroundColor: 'rgba(245,19,140,0.10)',
@@ -88,6 +97,23 @@ export function RunModeScreen({ value, onSelect, onBack, onContinue }: Props) {
           );
         })}
       </View>
+
+      {cardDraw && (
+        <View style={s.cardDrawRow}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={s.rowLabel}>{COPY.cardDrawSetup.optInLabel}</Text>
+            <Text style={s.rowDesc}>{COPY.cardDrawSetup.optInDesc}</Text>
+            {cardDraw.value && <Text style={s.cardDrawNote}>{COPY.cardDrawSetup.hostOnlyNote}</Text>}
+          </View>
+          <Switch
+            value={cardDraw.value}
+            onValueChange={cardDraw.onChange}
+            accessibilityLabel={COPY.cardDrawSetup.optInLabel}
+            trackColor={{ false: '#2b3446', true: 'rgba(245,19,140,0.6)' }}
+            thumbColor={cardDraw.value ? '#f5138c' : '#9aa6bc'}
+          />
+        </View>
+      )}
 
       <Pressable
         style={[s.continueBtn, { opacity: value === null ? 0.4 : 1 }]}
@@ -133,6 +159,17 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  cardDrawRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 13,
+    borderWidth: 1.5,
+    borderColor: '#232a38',
+    backgroundColor: '#12151f',
+    borderRadius: 18,
+    padding: 16,
+  },
+  cardDrawNote: { fontSize: 12.5, lineHeight: 17.5, color: '#cfd4de', marginTop: 2 },
   rowLabel: { fontSize: 16, fontFamily: 'Manrope_700Bold', color: '#ffffff' },
   rowDesc: { fontSize: 12.5, lineHeight: 17.5, color: '#8b93a4' },
   radioRing: {
