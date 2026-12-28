@@ -827,6 +827,9 @@ components:
         hostPlaysAlong: { type: boolean }
         hostUserId: { type: ["integer", "null"] }
         currentQuestionId: { type: ["integer", "null"] }
+        playMode:
+          type: string
+          enum: [self_paced, card_draw]
     GameDetail:
       type: object
       required: [id, topic, difficulty, questionCount, status, createdAt, createdByAdmin,participantCount]
@@ -848,6 +851,9 @@ components:
         hostPlaysAlong: { type: boolean }
         hostUserId: { type: ["integer", "null"] }
         currentQuestionId: { type: ["integer", "null"] }
+        playMode:
+          type: string
+          enum: [self_paced, card_draw]
     QuestionInput:
       type: object
       required: [questionText, questionType, correctAnswer, points, orderIndex]
@@ -1151,3 +1157,146 @@ components:
         activeGames: { type: integer }
         totalPlayers: { type: integer }
         totalAnswers: { type: integer }
+    # ── Card Draw ─────────────────────────────────────────────────────────────
+    # Shared shapes only. No Card Draw route exists yet, so nothing here is
+    # reachable by a client. A game's Card Draw phase is independent of its
+    # status (waiting / active / completed).
+    CardDrawPhase:
+      type: string
+      enum: [waiting_for_draw, open, locked, revealed]
+    CardDrawCardKind:
+      type: string
+      enum: [question]
+    CardDrawQuestion:
+      description: What a question card shows. Never carries the correct answer, points or grading data.
+      type: object
+      required: [questionText, questionType, options, imageUrl]
+      properties:
+        questionText: { type: string }
+        questionType:
+          type: string
+          enum: [multiple_choice, write_in, ordering]
+        options:
+          type: ["object", "null"]
+          additionalProperties: true
+        imageUrl: { type: ["string", "null"] }
+    CardDrawPlayerRound:
+      description: The active round as one player sees it. Their own submission only; no points, correctness or other players' answers.
+      type: object
+      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer]
+      properties:
+        roundId: { type: integer }
+        roundNumber: { type: integer }
+        cardNumber: { type: integer }
+        cardKind:
+          $ref: "#/components/schemas/CardDrawCardKind"
+        question:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawQuestion"
+            - type: "null"
+        submittedAnswer: { type: ["string", "null"] }
+    CardDrawPlayerView:
+      description: A player's view of a Card Draw game. Identical in shape before and after the reveal.
+      type: object
+      required: [gameId, revision, phase, round]
+      properties:
+        gameId: { type: integer }
+        revision: { type: integer }
+        phase:
+          $ref: "#/components/schemas/CardDrawPhase"
+        round:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawPlayerRound"
+            - type: "null"
+    CardDrawSubmissionAck:
+      description: Confirms a submission was recorded. Carries no points, correctness or correct answer.
+      type: object
+      required: [gameId, roundId, cardNumber, submittedAnswer, submittedAt]
+      properties:
+        gameId: { type: integer }
+        roundId: { type: integer }
+        cardNumber: { type: integer }
+        submittedAnswer: { type: string }
+        submittedAt: { type: string }
+    CardDrawHostCard:
+      type: object
+      required: [cardNumber, cardKind, played]
+      properties:
+        cardNumber: { type: integer }
+        cardKind:
+          $ref: "#/components/schemas/CardDrawCardKind"
+        played: { type: boolean }
+    CardDrawHostSubmission:
+      description: Who has submitted in the active round. No answer content.
+      type: object
+      required: [userId, userName, submittedAt]
+      properties:
+        userId: { type: integer }
+        userName: { type: string }
+        submittedAt: { type: string }
+    CardDrawHostResult:
+      description: One player's line on the reveal board.
+      type: object
+      required: [userId, userName, submittedAnswer, isCorrect, points]
+      properties:
+        userId: { type: integer }
+        userName: { type: string }
+        submittedAnswer: { type: ["string", "null"] }
+        isCorrect: { type: ["boolean", "null"] }
+        points: { type: integer }
+    CardDrawHostStanding:
+      type: object
+      required: [userId, userName, totalPoints, rank]
+      properties:
+        userId: { type: integer }
+        userName: { type: string }
+        totalPoints: { type: integer }
+        rank: { type: integer }
+    CardDrawHostRound:
+      description: The active round as the host screen sees it. correctAnswer and results stay null until the round is revealed.
+      type: object
+      required: [roundId, roundNumber, cardNumber, cardKind, question, correctAnswer, openedAt, lockedAt, revealedAt, submissions, results]
+      properties:
+        roundId: { type: integer }
+        roundNumber: { type: integer }
+        cardNumber: { type: integer }
+        cardKind:
+          $ref: "#/components/schemas/CardDrawCardKind"
+        question:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawQuestion"
+            - type: "null"
+        correctAnswer: { type: ["string", "null"] }
+        openedAt: { type: string }
+        lockedAt: { type: ["string", "null"] }
+        revealedAt: { type: ["string", "null"] }
+        submissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardDrawHostSubmission"
+        results:
+          type: ["array", "null"]
+          items:
+            $ref: "#/components/schemas/CardDrawHostResult"
+    CardDrawHostView:
+      description: The host screen's view of a Card Draw game. Standings count revealed rounds only.
+      type: object
+      required: [gameId, revision, phase, deckFrozenAt, cards, round, standings]
+      properties:
+        gameId: { type: integer }
+        revision: { type: integer }
+        phase:
+          $ref: "#/components/schemas/CardDrawPhase"
+        deckFrozenAt: { type: ["string", "null"] }
+        cards:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardDrawHostCard"
+        round:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawHostRound"
+            - type: "null"
+        standings:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardDrawHostStanding"

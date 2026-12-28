@@ -6,7 +6,9 @@ import {
  integer,
  boolean,
  timestamp,
+ check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { usersTable } from "./users";
@@ -42,7 +44,14 @@ export const gamesTable = pgTable("games", {
   // This deliberately has no DB-level foreign key because questions already
   // reference games, and the circular relationship complicates migrations.
   currentQuestionId: integer("current_question_id"),
-});
+  // Opt-in play mode. Every game is self-paced unless it is explicitly a Card
+  // Draw game; its live phase lives in card_draw_games, not in status.
+  playMode: text("play_mode", { enum: ["self_paced", "card_draw"] })
+   .notNull()
+   .default("self_paced"),
+}, (t) => [
+  check("games_play_mode_check", sql`${t.playMode} IN ('self_paced', 'card_draw')`),
+]);
 
 
 export const insertGameSchema = createInsertSchema(gamesTable).omit({

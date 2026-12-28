@@ -6,6 +6,7 @@ import {
  integer,
  jsonb,
  boolean,
+ unique,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
@@ -43,7 +44,11 @@ export const questionsTable = pgTable("questions", {
  factCheckUrl: text("fact_check_url"),
  aiGenerated: boolean("ai_generated").notNull().default(false),
  verifiedByAdmin: boolean("verified_by_admin").notNull().default(false),
-});
+}, (t) => [
+ // Lets a Card Draw card reference (game_id, id) so it can only point at a
+ // question of its own game. id is already unique, so this rejects nothing.
+ unique().on(t.gameId, t.id),
+]);
 
 
 export const insertQuestionSchema = createInsertSchema(questionsTable).omit({

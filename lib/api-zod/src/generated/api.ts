@@ -157,7 +157,8 @@ export const ListGamesResponseItem = zod.object({
   "brief": zod.string().nullish(),
   "hostPlaysAlong": zod.boolean().optional(),
   "hostUserId": zod.number().nullish(),
-  "currentQuestionId": zod.number().nullish()
+  "currentQuestionId": zod.number().nullish(),
+  "playMode": zod.enum(['self_paced', 'card_draw']).optional()
 })
 export const ListGamesResponse = zod.array(ListGamesResponseItem)
 
@@ -192,7 +193,8 @@ export const CreateGameResponse = zod.object({
   "brief": zod.string().nullish(),
   "hostPlaysAlong": zod.boolean().optional(),
   "hostUserId": zod.number().nullish(),
-  "currentQuestionId": zod.number().nullish()
+  "currentQuestionId": zod.number().nullish(),
+  "playMode": zod.enum(['self_paced', 'card_draw']).optional()
 })
 
 
@@ -216,7 +218,8 @@ export const GetGameResponse = zod.object({
   "brief": zod.string().nullish(),
   "hostPlaysAlong": zod.boolean().optional(),
   "hostUserId": zod.number().nullish(),
-  "currentQuestionId": zod.number().nullish()
+  "currentQuestionId": zod.number().nullish(),
+  "playMode": zod.enum(['self_paced', 'card_draw']).optional()
 })
 
 
@@ -260,7 +263,8 @@ export const UpdateGameResponse = zod.object({
   "brief": zod.string().nullish(),
   "hostPlaysAlong": zod.boolean().optional(),
   "hostUserId": zod.number().nullish(),
-  "currentQuestionId": zod.number().nullish()
+  "currentQuestionId": zod.number().nullish(),
+  "playMode": zod.enum(['self_paced', 'card_draw']).optional()
 })
 
 

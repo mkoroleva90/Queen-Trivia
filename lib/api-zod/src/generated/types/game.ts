@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { GameDifficulty } from './gameDifficulty';
+import type { GamePlayMode } from './gamePlayMode';
 import type { GameStatus } from './gameStatus';
 
 export interface Game {
@@ -26,4 +27,5 @@ export interface Game {
   hostUserId?: number | null;
   /** @nullable */
   currentQuestionId?: number | null;
+  playMode?: GamePlayMode;
 }

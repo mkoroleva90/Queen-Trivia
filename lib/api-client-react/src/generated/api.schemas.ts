@@ -167,6 +167,14 @@ export const GameStatus = {
   completed: 'completed',
 } as const;
 
+export type GamePlayMode = typeof GamePlayMode[keyof typeof GamePlayMode];
+
+
+export const GamePlayMode = {
+  self_paced: 'self_paced',
+  card_draw: 'card_draw',
+} as const;
+
 export interface Game {
   id: number;
   topic: string;
@@ -185,6 +193,7 @@ export interface Game {
   hostUserId?: number | null;
   /** @nullable */
   currentQuestionId?: number | null;
+  playMode?: GamePlayMode;
 }
 
 export type GameDetailDifficulty = typeof GameDetailDifficulty[keyof typeof GameDetailDifficulty];
@@ -205,6 +214,14 @@ export const GameDetailStatus = {
   completed: 'completed',
 } as const;
 
+export type GameDetailPlayMode = typeof GameDetailPlayMode[keyof typeof GameDetailPlayMode];
+
+
+export const GameDetailPlayMode = {
+  self_paced: 'self_paced',
+  card_draw: 'card_draw',
+} as const;
+
 export interface GameDetail {
   id: number;
   topic: string;
@@ -223,6 +240,7 @@ export interface GameDetail {
   hostUserId?: number | null;
   /** @nullable */
   currentQuestionId?: number | null;
+  playMode?: GameDetailPlayMode;
 }
 
 export type QuestionInputQuestionType = typeof QuestionInputQuestionType[keyof typeof QuestionInputQuestionType];
@@ -654,6 +672,153 @@ export interface StatsSummary {
   activeGames: number;
   totalPlayers: number;
   totalAnswers: number;
+}
+
+export type CardDrawPhase = typeof CardDrawPhase[keyof typeof CardDrawPhase];
+
+
+export const CardDrawPhase = {
+  waiting_for_draw: 'waiting_for_draw',
+  open: 'open',
+  locked: 'locked',
+  revealed: 'revealed',
+} as const;
+
+export type CardDrawCardKind = typeof CardDrawCardKind[keyof typeof CardDrawCardKind];
+
+
+export const CardDrawCardKind = {
+  question: 'question',
+} as const;
+
+export type CardDrawQuestionQuestionType = typeof CardDrawQuestionQuestionType[keyof typeof CardDrawQuestionQuestionType];
+
+
+export const CardDrawQuestionQuestionType = {
+  multiple_choice: 'multiple_choice',
+  write_in: 'write_in',
+  ordering: 'ordering',
+} as const;
+
+/**
+ * @nullable
+ */
+export type CardDrawQuestionOptions = { [key: string]: unknown } | null;
+
+/**
+ * What a question card shows. Never carries the correct answer, points or grading data.
+ */
+export interface CardDrawQuestion {
+  questionText: string;
+  questionType: CardDrawQuestionQuestionType;
+  /** @nullable */
+  options: CardDrawQuestionOptions;
+  /** @nullable */
+  imageUrl: string | null;
+}
+
+/**
+ * The active round as one player sees it. Their own submission only; no points, correctness or other players' answers.
+ */
+export interface CardDrawPlayerRound {
+  roundId: number;
+  roundNumber: number;
+  cardNumber: number;
+  cardKind: CardDrawCardKind;
+  question: CardDrawQuestion | null;
+  /** @nullable */
+  submittedAnswer: string | null;
+}
+
+/**
+ * A player's view of a Card Draw game. Identical in shape before and after the reveal.
+ */
+export interface CardDrawPlayerView {
+  gameId: number;
+  revision: number;
+  phase: CardDrawPhase;
+  round: CardDrawPlayerRound | null;
+}
+
+/**
+ * Confirms a submission was recorded. Carries no points, correctness or correct answer.
+ */
+export interface CardDrawSubmissionAck {
+  gameId: number;
+  roundId: number;
+  cardNumber: number;
+  submittedAnswer: string;
+  submittedAt: string;
+}
+
+export interface CardDrawHostCard {
+  cardNumber: number;
+  cardKind: CardDrawCardKind;
+  played: boolean;
+}
+
+/**
+ * Who has submitted in the active round. No answer content.
+ */
+export interface CardDrawHostSubmission {
+  userId: number;
+  userName: string;
+  submittedAt: string;
+}
+
+/**
+ * One player's line on the reveal board.
+ */
+export interface CardDrawHostResult {
+  userId: number;
+  userName: string;
+  /** @nullable */
+  submittedAnswer: string | null;
+  /** @nullable */
+  isCorrect: boolean | null;
+  points: number;
+}
+
+export interface CardDrawHostStanding {
+  userId: number;
+  userName: string;
+  totalPoints: number;
+  rank: number;
+}
+
+/**
+ * The active round as the host screen sees it. correctAnswer and results stay null until the round is revealed.
+ */
+export interface CardDrawHostRound {
+  roundId: number;
+  roundNumber: number;
+  cardNumber: number;
+  cardKind: CardDrawCardKind;
+  question: CardDrawQuestion | null;
+  /** @nullable */
+  correctAnswer: string | null;
+  openedAt: string;
+  /** @nullable */
+  lockedAt: string | null;
+  /** @nullable */
+  revealedAt: string | null;
+  submissions: CardDrawHostSubmission[];
+  /** @nullable */
+  results: CardDrawHostResult[] | null;
+}
+
+/**
+ * The host screen's view of a Card Draw game. Standings count revealed rounds only.
+ */
+export interface CardDrawHostView {
+  gameId: number;
+  revision: number;
+  phase: CardDrawPhase;
+  /** @nullable */
+  deckFrozenAt: string | null;
+  cards: CardDrawHostCard[];
+  round: CardDrawHostRound | null;
+  standings: CardDrawHostStanding[];
 }
 
 export type ListGamesParams = {
