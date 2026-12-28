@@ -1365,7 +1365,7 @@ return (
  <div
   ref={setNodeRef}
   style={style}
-  className={`flex items-start gap-3 rounded-lg border bg-card/60 p-3 transition-shadow ${
+  className={`flex flex-wrap items-start gap-3 rounded-lg border bg-card/60 p-3 transition-shadow sm:flex-nowrap ${
      isDragging ? "shadow-xl border-primary/40" : "border-card-border"
   }`}
  >
@@ -1430,8 +1430,8 @@ return (
   </div>
 
 
-  {/* Actions */}
-  <div className="flex gap-1 shrink-0">
+  {/* Actions — on a phone-width screen they take a line of their own, so the question keeps its width */}
+  <div className="flex w-full justify-end gap-1 shrink-0 sm:w-auto">
    <Button
           variant="ghost"
           size="sm"
