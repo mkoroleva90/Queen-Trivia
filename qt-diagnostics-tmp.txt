@@ -1,296 +1,314 @@
-== D1 production (read-only replica) select count(*) from information_schema.tables where table_schema='public' and table_name like 'card\_draw\_%' ==
+== E1 development database: columns of the older tables ==
+admin_accounts.created_at timestamp with time zone null=NO default=now()
+admin_accounts.display_name text null=YES default=
+admin_accounts.email text null=NO default=
+admin_accounts.email_verified boolean null=NO default=false
+admin_accounts.id integer null=NO default=nextval('admin_accounts_id_seq'::regclass)
+admin_accounts.mobile_tokens_revoked_at timestamp with time zone null=YES default=
+admin_accounts.password_changed_at timestamp with time zone null=YES default=
+admin_accounts.password_hash text null=YES default=
+admin_accounts.plan text null=NO default='free'::text
+admin_accounts.reset_token_expiry timestamp with time zone null=YES default=
+admin_accounts.reset_token_hash text null=YES default=
+admin_accounts.verification_token_expiry timestamp with time zone null=YES default=
+admin_accounts.verification_token_hash text null=YES default=
+admin_auth_providers.admin_account_id integer null=NO default=
+admin_auth_providers.created_at timestamp with time zone null=NO default=now()
+admin_auth_providers.id integer null=NO default=nextval('admin_auth_providers_id_seq'::regclass)
+admin_auth_providers.provider text null=NO default=
+admin_auth_providers.provider_email text null=YES default=
+admin_auth_providers.provider_subject text null=NO default=
+admin_settings.admin_access_code text null=NO default=
+admin_settings.id integer null=NO default=nextval('admin_settings_id_seq'::regclass)
+admin_settings.trivia_access_code text null=NO default=
+ai_usage_log.action text null=NO default=
+ai_usage_log.admin_account_id integer null=NO default=
+ai_usage_log.created_at timestamp with time zone null=NO default=now()
+ai_usage_log.game_id integer null=YES default=
+ai_usage_log.id integer null=NO default=nextval('ai_usage_log_id_seq'::regclass)
+ai_usage_log.question_count integer null=NO default=1
+answers.answered_at timestamp with time zone null=NO default=now()
+answers.game_id integer null=NO default=
+answers.grading_status text null=NO default='graded'::text
+answers.id integer null=NO default=nextval('answers_id_seq'::regclass)
+answers.is_correct boolean null=NO default=
+answers.points_earned integer null=NO default=0
+answers.question_id integer null=NO default=
+answers.reviewed_at timestamp with time zone null=YES default=
+answers.user_answer text null=NO default=
+answers.user_id integer null=NO default=
+content_reports.created_at timestamp with time zone null=NO default=now()
+content_reports.game_id integer null=YES default=
+content_reports.id integer null=NO default=nextval('content_reports_id_seq'::regclass)
+content_reports.note text null=YES default=
+content_reports.question_id integer null=YES default=
+content_reports.reason text null=NO default=
+content_reports.reporter_user_id integer null=YES default=
+game_access_grants.game_id integer null=NO default=
+game_access_grants.granted_at timestamp with time zone null=NO default=now()
+game_access_grants.id integer null=NO default=nextval('game_access_grants_id_seq'::regclass)
+game_access_grants.user_id integer null=NO default=
+game_participants.game_id integer null=NO default=
+game_participants.id integer null=NO default=nextval('game_participants_id_seq'::regclass)
+game_participants.joined_at timestamp with time zone null=NO default=now()
+game_participants.total_score integer null=NO default=0
+game_participants.user_id integer null=NO default=
+games.access_code text null=YES default=
+games.access_code_changed_at timestamp with time zone null=YES default=
+games.brief text null=YES default=
+games.created_at timestamp with time zone null=NO default=now()
+games.created_by_admin boolean null=NO default=true
+games.current_question_id integer null=YES default=
+games.difficulty text null=NO default=
+games.host_plays_along boolean null=NO default=false
+games.host_user_id integer null=YES default=
+games.id integer null=NO default=nextval('games_id_seq'::regclass)
+games.owner_admin_id integer null=YES default=
+games.play_mode text null=NO default='self_paced'::text
+games.question_count integer null=NO default=0
+games.status text null=NO default='waiting'::text
+games.topic text null=NO default=
+questions.ai_generated boolean null=NO default=false
+questions.correct_answer text null=NO default=
+questions.fact_check_url text null=YES default=
+questions.game_id integer null=NO default=
+questions.id integer null=NO default=nextval('questions_id_seq'::regclass)
+questions.image_url text null=YES default=
+questions.options jsonb null=YES default=
+questions.order_index integer null=NO default=0
+questions.points integer null=NO default=10
+questions.question_text text null=NO default=
+questions.question_type text null=NO default=
+questions.source text null=YES default=
+questions.verified_by_admin boolean null=NO default=false
+rate_limit_hits.hits integer null=NO default=0
+rate_limit_hits.key text null=NO default=
+rate_limit_hits.window_start timestamp with time zone null=NO default=
+removed_participants.display_name text null=YES default=
+removed_participants.game_id integer null=NO default=
+removed_participants.id integer null=NO default=nextval('removed_participants_id_seq'::regclass)
+removed_participants.removed_at timestamp with time zone null=NO default=now()
+removed_participants.user_id integer null=NO default=
+sessions.expire timestamp without time zone null=NO default=
+sessions.sess json null=NO default=
+sessions.sid character varying null=NO default=
+users.created_at timestamp with time zone null=NO default=now()
+users.id integer null=NO default=nextval('users_id_seq'::regclass)
+users.mobile_tokens_revoked_at timestamp with time zone null=YES default=
+users.name text null=NO default=
+
+== E2 development database: constraints of the older tables ==
+admin_accounts admin_accounts_email_key UNIQUE (email)
+admin_accounts admin_accounts_pkey PRIMARY KEY (id)
+admin_accounts admin_accounts_plan_check CHECK ((plan = ANY (ARRAY['free'::text, 'pro'::text])))
+admin_auth_providers admin_auth_providers_admin_account_id_fkey FOREIGN KEY (admin_account_id) REFERENCES admin_accounts(id) ON DELETE CASCADE
+admin_auth_providers admin_auth_providers_pkey PRIMARY KEY (id)
+admin_auth_providers admin_auth_providers_provider_provider_subject_key UNIQUE (provider, provider_subject)
+admin_settings admin_settings_pkey PRIMARY KEY (id)
+ai_usage_log ai_usage_log_action_check CHECK ((action = ANY (ARRAY['generate_bulk'::text, 'generate_preview'::text, 'regenerate'::text, 'enhance'::text, 'fact_check'::text])))
+ai_usage_log ai_usage_log_admin_account_id_fkey FOREIGN KEY (admin_account_id) REFERENCES admin_accounts(id) ON DELETE CASCADE
+ai_usage_log ai_usage_log_game_id_fkey FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE SET NULL
+ai_usage_log ai_usage_log_pkey PRIMARY KEY (id)
+answers answers_game_id_games_id_fk FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+answers answers_pkey PRIMARY KEY (id)
+answers answers_question_id_questions_id_fk FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+answers answers_user_id_users_id_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+content_reports content_reports_game_id_fkey FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE SET NULL
+content_reports content_reports_pkey PRIMARY KEY (id)
+content_reports content_reports_question_id_fkey FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE SET NULL
+content_reports content_reports_reporter_user_id_fkey FOREIGN KEY (reporter_user_id) REFERENCES users(id) ON DELETE SET NULL
+game_access_grants game_access_grants_game_id_fkey FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+game_access_grants game_access_grants_game_id_user_id_key UNIQUE (game_id, user_id)
+game_access_grants game_access_grants_pkey PRIMARY KEY (id)
+game_access_grants game_access_grants_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+game_participants game_participants_game_id_games_id_fk FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+game_participants game_participants_pkey PRIMARY KEY (id)
+game_participants game_participants_user_id_users_id_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+games games_access_code_key UNIQUE (access_code)
+games games_host_user_id_fkey FOREIGN KEY (host_user_id) REFERENCES users(id) ON DELETE SET NULL
+games games_owner_admin_id_fkey FOREIGN KEY (owner_admin_id) REFERENCES admin_accounts(id) ON DELETE SET NULL
+games games_pkey PRIMARY KEY (id)
+games games_play_mode_check CHECK ((play_mode = ANY (ARRAY['self_paced'::text, 'card_draw'::text])))
+questions questions_game_id_games_id_fk FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+questions questions_game_id_id_unique UNIQUE (game_id, id)
+questions questions_pkey PRIMARY KEY (id)
+rate_limit_hits rate_limit_hits_pkey PRIMARY KEY (key, window_start)
+removed_participants removed_participants_game_id_fkey FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+removed_participants removed_participants_game_id_user_id_key UNIQUE (game_id, user_id)
+removed_participants removed_participants_pkey PRIMARY KEY (id)
+removed_participants removed_participants_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+sessions sessions_pkey PRIMARY KEY (sid)
+users users_pkey PRIMARY KEY (id)
+
+== E3 development database: indexes of the older tables ==
+admin_accounts admin_accounts_email_key CREATE UNIQUE INDEX admin_accounts_email_key ON public.admin_accounts USING btree (email)
+admin_accounts admin_accounts_pkey CREATE UNIQUE INDEX admin_accounts_pkey ON public.admin_accounts USING btree (id)
+admin_auth_providers admin_auth_providers_pkey CREATE UNIQUE INDEX admin_auth_providers_pkey ON public.admin_auth_providers USING btree (id)
+admin_auth_providers admin_auth_providers_provider_provider_subject_key CREATE UNIQUE INDEX admin_auth_providers_provider_provider_subject_key ON public.admin_auth_providers USING btree (provider, provider_subject)
+admin_auth_providers idx_admin_auth_providers_account_id CREATE INDEX idx_admin_auth_providers_account_id ON public.admin_auth_providers USING btree (admin_account_id)
+admin_settings admin_settings_pkey CREATE UNIQUE INDEX admin_settings_pkey ON public.admin_settings USING btree (id)
+ai_usage_log ai_usage_log_pkey CREATE UNIQUE INDEX ai_usage_log_pkey ON public.ai_usage_log USING btree (id)
+ai_usage_log idx_ai_usage_log_admin_id CREATE INDEX idx_ai_usage_log_admin_id ON public.ai_usage_log USING btree (admin_account_id)
+ai_usage_log idx_ai_usage_log_created_at CREATE INDEX idx_ai_usage_log_created_at ON public.ai_usage_log USING btree (created_at)
+answers answers_pkey CREATE UNIQUE INDEX answers_pkey ON public.answers USING btree (id)
+answers answers_user_id_game_id_question_id_key CREATE UNIQUE INDEX answers_user_id_game_id_question_id_key ON public.answers USING btree (user_id, game_id, question_id)
+content_reports content_reports_pkey CREATE UNIQUE INDEX content_reports_pkey ON public.content_reports USING btree (id)
+content_reports idx_content_reports_created_at CREATE INDEX idx_content_reports_created_at ON public.content_reports USING btree (created_at DESC)
+content_reports idx_content_reports_game_id CREATE INDEX idx_content_reports_game_id ON public.content_reports USING btree (game_id)
+game_access_grants game_access_grants_game_id_user_id_key CREATE UNIQUE INDEX game_access_grants_game_id_user_id_key ON public.game_access_grants USING btree (game_id, user_id)
+game_access_grants game_access_grants_pkey CREATE UNIQUE INDEX game_access_grants_pkey ON public.game_access_grants USING btree (id)
+game_access_grants idx_game_access_grants_user_id CREATE INDEX idx_game_access_grants_user_id ON public.game_access_grants USING btree (user_id)
+game_participants game_participants_game_id_user_id_key CREATE UNIQUE INDEX game_participants_game_id_user_id_key ON public.game_participants USING btree (game_id, user_id)
+game_participants game_participants_pkey CREATE UNIQUE INDEX game_participants_pkey ON public.game_participants USING btree (id)
+games games_access_code_key CREATE UNIQUE INDEX games_access_code_key ON public.games USING btree (access_code)
+games games_pkey CREATE UNIQUE INDEX games_pkey ON public.games USING btree (id)
+questions questions_game_id_id_unique CREATE UNIQUE INDEX questions_game_id_id_unique ON public.questions USING btree (game_id, id)
+questions questions_pkey CREATE UNIQUE INDEX questions_pkey ON public.questions USING btree (id)
+rate_limit_hits idx_rate_limit_hits_window_start CREATE INDEX idx_rate_limit_hits_window_start ON public.rate_limit_hits USING btree (window_start)
+rate_limit_hits rate_limit_hits_pkey CREATE UNIQUE INDEX rate_limit_hits_pkey ON public.rate_limit_hits USING btree (key, window_start)
+removed_participants idx_removed_participants_game_id CREATE INDEX idx_removed_participants_game_id ON public.removed_participants USING btree (game_id)
+removed_participants idx_removed_participants_game_name CREATE INDEX idx_removed_participants_game_name ON public.removed_participants USING btree (game_id, lower(display_name))
+removed_participants removed_participants_game_id_user_id_key CREATE UNIQUE INDEX removed_participants_game_id_user_id_key ON public.removed_participants USING btree (game_id, user_id)
+removed_participants removed_participants_pkey CREATE UNIQUE INDEX removed_participants_pkey ON public.removed_participants USING btree (id)
+sessions IDX_session_expire CREATE INDEX "IDX_session_expire" ON public.sessions USING btree (expire)
+sessions sessions_pkey CREATE UNIQUE INDEX sessions_pkey ON public.sessions USING btree (sid)
+users users_pkey CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
+
+== E4 production (read-only replica) ==
+production identical to development apart from the Card Draw additions
+
+== E5 production (read-only replica): select count(*) from admin_auth_providers ==
 count
-0
+2
 
-== D1 production (read-only replica) select count(*) from information_schema.columns where table_schema='public' and table_name='games' and column_name='play_mode' ==
+== E5 production (read-only replica): select provider, count(*) from admin_auth_providers group by 1 ==
+provider,count
+google,1
+apple,1
+
+== E5 production (read-only replica): select count(*) from games ==
 count
-0
+10
 
-== D1 git log --oneline -3 ==
-6d9296b (HEAD -> main, gitsafe-backup/main, gitsafe-backup/HEAD) Add Manrope font assets to static build directory
-b46ac8a Merge branch 'main' of https://github.replit.internal/mkoroleva90/Queen-Trivia
-caf1212 (subrepl-02wr5itf/main, subrepl-02wr5itf/HEAD) Switch Card Draw on for every host
+== E5 production (read-only replica): select count(*) from answers ==
+count
+74
 
-== D1 git status --short --branch ==
-## main...subrepl-02wr5itf/main [ahead 4]
+== E5 production (read-only replica): select count(*) from game_participants ==
+count
+16
 
-== D2 development database fingerprint ==
-col admin_accounts 13 d40f3e6405bf8bf554631fb7b23bd0f8
-col admin_auth_providers 6 83b579cd0413baeb154a80c5e7ece782
-col admin_settings 3 5d140eba0841ec5c73f2ef936e1e4297
-col ai_usage_log 6 e9870594d8d4b032127207714ba86ba9
-col answers 10 f1f1fae84b4d6643fdde1e3f0b1ff891
-col card_draw_awards 7 3f989562ec2c8e86c53f56fe219bd3fa
-col card_draw_cards 7 b920caf2e5bf43a1c6fbbfe59aaf7ad7
-col card_draw_games 8 a5f48e86f060ea6fb278fd094b0aa6ae
-col card_draw_rejoin_codes 8 4f0d89e6f3e6b9a6ab28d07a8b6ed7ee
-col card_draw_rounds 11 ac2f74de72c5d24ab89ebb8013fce405
-col card_draw_submissions 7 08bfb0222b22eac78334893788c37ae5
-col content_reports 7 34c7d2ae94a912014b9e84e065469793
-col game_access_grants 4 e7a0c212bc114e1ea3bcbc7f5d180e74
-col game_participants 5 f312c15953260937265b1cfcbf063fa6
-col games 15 ab17348a8931ed7917abbc806880ca2c
-col questions 13 85fdcbe4ba0c8fc92f9f6ff03fb1bc41
-col rate_limit_hits 3 ba1a5785b45aa5f3a377b3987b8ae376
-col removed_participants 5 3930c63084365407e120289872709d71
-col sessions 3 9629004b02b3d4b0ea3f2bd0d6645869
-col users 4 b42f73cff6f94a200fd52b7821717da7
-con admin_accounts 3 2a241186b52d24bd415983f4a9af3716
-con admin_auth_providers 3 473fa9f9063b5340e976edda1c0cacd8
-con admin_settings 1 3bf2361cfef7b6390480680ee9c59fc0
-con ai_usage_log 4 c1c8e73e3f6be570c21fb88479f4671b
-con answers 4 50d4e43dd7081811ef632ecbeee8f00d
-con card_draw_awards 6 d10bda5c46ea06786c2da0a0f7173411
-con card_draw_cards 8 15d5db78a88d02044516a79c0919daf1
-con card_draw_games 7 9823fc0d766dd783322f9a914dcee495
-con card_draw_rejoin_codes 5 2a2e9118340eb8cd8e2d220f4a24e923
-con card_draw_rounds 12 50502608d4789e929621e1eea11507c7
-con card_draw_submissions 5 db8a071dee5c5c53d71c22728a06d687
-con content_reports 4 b386fea94ce8346e5990796262a32b2d
-con game_access_grants 4 adff05ababcacd81fa4ab86a49129f1b
-con game_participants 3 5853738e5a78f8538659961d61494d08
-con games 5 f77589d1586176926d44fcd95163f530
-con questions 3 ac91cdfd98ee441d587028c01160b5c2
-con rate_limit_hits 1 2ac6f1873c710c91eaaee00d7afda801
-con removed_participants 4 131b2a80b55de9500afbc4442fd3c196
-con sessions 1 cd1668f59d829c8b6f9616e546ac3d84
-con users 1 e78003f8aa0bc730764fcf939ba987bc
-idx admin_accounts 2 f92e708270cd593eec935fc0417a7066
-idx admin_auth_providers 3 68e9bcac1d2922d750270933cc100e9b
-idx admin_settings 1 13956c3294bffdc931e06b71827d4841
-idx ai_usage_log 3 64595eb606ce774b4e59055b502bf69c
-idx answers 2 2b917a03e97bebccb448676a8ed8858d
-idx card_draw_awards 3 75d2e8c1d0df4be91f90ebb095449d65
-idx card_draw_cards 5 73cd4088e2b69db72c7f86716e2c9fa4
-idx card_draw_games 1 dc45fd9717d017f295abcdd7b2c93226
-idx card_draw_rejoin_codes 2 cdcf6e283e12e79622b1ecd92b7bbf76
-idx card_draw_rounds 5 e94131aa672c8b0a80816baa3f0a4679
-idx card_draw_submissions 2 6b9c700862b4e01e78e3fad5542fe8f8
-idx content_reports 3 7f5df58959691ebe45c81711c2cae977
-idx game_access_grants 3 ad5ed3d33cc404c40a939f2495938ee1
-idx game_participants 2 a8948fa3e9428a81449762a1727f491b
-idx games 2 3bbfb0597a064aebe25b84f6b6cc6523
-idx questions 2 b50cd7822d073826759a9fcd326fd224
-idx rate_limit_hits 2 42a57d45c0bccbb6333f46bfeaced5c7
-idx removed_participants 4 cf4624842e8f757056bc805e6d116c0c
-idx sessions 2 09ea6d9962b9046cf3fdabdab2919643
-idx users 1 357344db37a46e315326d5b44accfec5
+== E6 ls node_modules/.pnpm/node_modules | wc -l ==
+869
 
-== D2 show server_version ==
-16.10
+== E6 ls node_modules/.pnpm/node_modules/@types 2>/dev/null | head -60 ==
+babel__core
+babel__generator
+babel__template
+babel__traverse
+bcrypt
+bcryptjs
+body-parser
+bunyan
+cacheable-request
+cli-progress
+connect
+connect-pg-simple
+cookiejar
+cookie-parser
+cors
+d3-array
+d3-color
+d3-ease
+d3-interpolate
+d3-path
+d3-scale
+d3-shape
+d3-time
+d3-timer
+estree
+express
+express-serve-static-core
+express-session
+graceful-fs
+hammerjs
+hast
+http-cache-semantics
+http-errors
+istanbul-lib-coverage
+istanbul-lib-report
+istanbul-reports
+keyv
+methods
+node
+pg
+qs
+range-parser
+responselike
+send
+serve-static
+stack-utils
+superagent
+supertest
+unist
+ws
+yargs
+yargs-parser
 
-== D3a ls node_modules/.pnpm/node_modules/@types 2>/dev/null | grep -i '^react' ==
+== E6 grep -n -B1 -A3 '"@types/react@' node_modules/.modules.yaml | head -30 ==
+1370-    },
+1371:    "@types/react@19.1.17": {
+1372-      "@types/react": "private"
+1373-    },
+1374-    "@types/responselike@1.0.3": {
 
-
-== D3a ls -la node_modules/@types 2>/dev/null | grep -i react ==
-
-
-== D3b cat .npmrc ==
-auto-install-peers=false
-strict-peer-dependencies=false
-
-== D3b head -40 node_modules/.modules.yaml ==
-{
-  "hoistedDependencies": {
-    "@0no-co/graphql.web@1.3.3(graphql@16.8.1)": {
-      "@0no-co/graphql.web": "private"
-    },
-    "@babel/code-frame@7.23.5": {
-      "@babel/code-frame": "private"
-    },
-    "@babel/code-frame@7.29.7": {
-      "@babel/code-frame": "private"
-    },
-    "@babel/compat-data@7.29.7": {
-      "@babel/compat-data": "private"
-    },
-    "@babel/core@7.29.7": {
-      "@babel/core": "private"
-    },
-    "@babel/generator@7.29.7": {
-      "@babel/generator": "private"
-    },
-    "@babel/helper-annotate-as-pure@7.29.7": {
-      "@babel/helper-annotate-as-pure": "private"
-    },
-    "@babel/helper-compilation-targets@7.29.7": {
-      "@babel/helper-compilation-targets": "private"
-    },
-    "@babel/helper-create-class-features-plugin@7.29.7(@babel/core@7.29.7)": {
-      "@babel/helper-create-class-features-plugin": "private"
-    },
-    "@babel/helper-create-regexp-features-plugin@7.29.7(@babel/core@7.29.7)": {
-      "@babel/helper-create-regexp-features-plugin": "private"
-    },
-    "@babel/helper-define-polyfill-provider@0.6.8(@babel/core@7.29.7)": {
-      "@babel/helper-define-polyfill-provider": "private"
-    },
-    "@babel/helper-globals@7.29.7": {
-      "@babel/helper-globals": "private"
-    },
-    "@babel/helper-member-expression-to-functions@7.29.7": {
-      "@babel/helper-member-expression-to-functions": "private"
-
-== D3c cd artifacts/trivia-game && timeout 120 pnpm exec tsc -p tsconfig.json --noEmit --traceResolution 2>/dev/null | grep -n -A12 "Resolving module 'react' from '.*recharts" | head -60 ==
-19583:======== Resolving module 'react' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/container/Surface.d.ts'. ========
-19584-Explicitly specified module resolution kind: 'Bundler'.
-19585-Resolving in CJS mode with conditions 'import', 'types', 'workspace'.
-19586-'paths' option is specified, looking for a pattern to match module name 'react'.
-19587-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/container/package.json' does not exist according to earlier cached lookups.
-19588-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/package.json' does not exist according to earlier cached lookups.
-19589-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/package.json' exists according to earlier cached lookups.
-19590-Loading module 'react' from 'node_modules' folder, target file types: TypeScript, JavaScript, Declaration, JSON.
-19591-Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.
-19592-Directory '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/container/node_modules' does not exist, skipping all lookups in it.
-19593-Directory '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/node_modules' does not exist, skipping all lookups in it.
-19594-Directory '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/node_modules' does not exist, skipping all lookups in it.
-19595-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/react/package.json' exists according to earlier cached lookups.
+== E6 grep -n -E '"(hoistPattern|publicHoistPattern|layoutVersion|nodeLinker|packageManager|prunedAt|storeDir|virtualStoreDir|included|skipped)"' -A4 node_modules/.modules.yaml | head -60 ==
+4063:  "hoistPattern": [
+4064-    "*"
+4065-  ],
+4066:  "included": {
+4067-    "dependencies": true,
+4068-    "devDependencies": true,
+4069-    "optionalDependencies": true
+4070-  },
 --
-19711:======== Resolving module 'react' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/container/Layer.d.ts'. ========
-19712-Resolution for module 'react' was found in cache from location '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/container'.
-19713-======== Module name 'react' was successfully resolved to '/home/runner/workspace/node_modules/.pnpm/react@19.1.0/node_modules/react/index.js' with Package ID 'react/index.js@19.1.0'. ========
-19714-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component/package.json' does not exist.
-19715-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/package.json' does not exist according to earlier cached lookups.
-19716-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/package.json' exists according to earlier cached lookups.
-19717:======== Resolving module 'react' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component/Legend.d.ts'. ========
-19718-Explicitly specified module resolution kind: 'Bundler'.
-19719-Resolving in CJS mode with conditions 'import', 'types', 'workspace'.
-19720-'paths' option is specified, looking for a pattern to match module name 'react'.
-19721-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component/package.json' does not exist according to earlier cached lookups.
-19722-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/package.json' does not exist according to earlier cached lookups.
-19723-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/package.json' exists according to earlier cached lookups.
-19724-Loading module 'react' from 'node_modules' folder, target file types: TypeScript, JavaScript, Declaration, JSON.
-19725-Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.
-19726-Directory '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component/node_modules' does not exist, skipping all lookups in it.
-19727-Resolution for module 'react' was found in cache from location '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types'.
-19728-======== Module name 'react' was successfully resolved to '/home/runner/workspace/node_modules/.pnpm/react@19.1.0/node_modules/react/index.js' with Package ID 'react/index.js@19.1.0'. ========
-19729-======== Resolving module './DefaultLegendContent' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component/Legend.d.ts'. ========
+4076:  "layoutVersion": 5,
+4077:  "nodeLinker": "isolated",
+4078:  "packageManager": "pnpm@10.34.7",
+4079-  "pendingBuilds": [],
+4080:  "publicHoistPattern": [],
+4081:  "prunedAt": "Mon, 28 Dec 2026 16:22:30 GMT",
+4082-  "registries": {
+4083-    "default": "http://package-firewall.replit.internal/npm/",
+4084-    "@jsr": "https://npm.jsr.io/"
+4085-  },
+4086:  "skipped": [
+4087-    "@esbuild/aix-ppc64@0.28.1",
+4088-    "@esbuild/android-arm64@0.28.1",
+4089-    "@esbuild/android-arm@0.28.1",
+4090-    "@esbuild/android-x64@0.28.1",
 --
-19759:======== Resolving module 'react' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component/DefaultLegendContent.d.ts'. ========
-19760-Resolution for module 'react' was found in cache from location '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component'.
-19761-======== Module name 'react' was successfully resolved to '/home/runner/workspace/node_modules/.pnpm/react@19.1.0/node_modules/react/index.js' with Package ID 'react/index.js@19.1.0'. ========
-19762-======== Resolving module '../util/types' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component/DefaultLegendContent.d.ts'. ========
-19763-Resolution for module '../util/types' was found in cache from location '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/component'.
-19764-======== Module name '../util/types' was successfully resolved to '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/util/types.d.ts' with Package ID 'recharts/types/util/types.d.ts@2.15.4+react@19.1.0+react-dom@19.1.0'. ========
-19765-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/util/package.json' does not exist.
-19766-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/package.json' does not exist according to earlier cached lookups.
-19767-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/package.json' exists according to earlier cached lookups.
-19768:======== Resolving module 'react' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/util/types.d.ts'. ========
-19769-Explicitly specified module resolution kind: 'Bundler'.
-19770-Resolving in CJS mode with conditions 'import', 'types', 'workspace'.
-19771-'paths' option is specified, looking for a pattern to match module name 'react'.
-19772-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/util/package.json' does not exist according to earlier cached lookups.
-19773-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/package.json' does not exist according to earlier cached lookups.
-19774-File '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/package.json' exists according to earlier cached lookups.
-19775-Loading module 'react' from 'node_modules' folder, target file types: TypeScript, JavaScript, Declaration, JSON.
-19776-Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.
-19777-Directory '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/util/node_modules' does not exist, skipping all lookups in it.
-19778-Resolution for module 'react' was found in cache from location '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types'.
-19779-======== Module name 'react' was successfully resolved to '/home/runner/workspace/node_modules/.pnpm/react@19.1.0/node_modules/react/index.js' with Package ID 'react/index.js@19.1.0'. ========
-19780-======== Resolving module 'victory-vendor/d3-scale' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/util/types.d.ts'. ========
---
-19877:======== Resolving module 'react' from '/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts/types/cartesian/XAxis.d.ts'. ========
-19878-Explicitly specified module resolution kind: 'Bundler'.
-19879-Resolving in CJS mode with conditions 'import', 'types', 'workspace'.
+4169:  "storeDir": "/home/runner/workspace/.local/share/pnpm/store/v10",
+4170:  "virtualStoreDir": ".pnpm",
+4171-  "virtualStoreDirMaxLength": 120
+4172-}
 
-== D3d cd artifacts/trivia-game && timeout 90 pnpm exec tsc --version ==
-Version 5.9.3
+== E6 pnpm --version ==
+10.34.7
 
-== D3d ls node_modules/.pnpm | grep -E '^(typescript|recharts|react|@types\+react)@' ==
-react@19.1.0
-recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0
-typescript@5.9.3
-@types+react@19.1.17
+== E6 pnpm config get hoist-pattern ==
+undefined
 
-== D3e ls -la artifacts/trivia-game/node_modules/@types/ | head -20 ==
-total 12
-drwxr-xr-x 1 runner runner  36 Sep 13 16:54 .
-drwxr-xr-x 1 runner runner 730 Sep 13 16:54 ..
-lrwxrwxrwx 1 runner runner  74 Jul 22 23:00 node -> ../../../../node_modules/.pnpm/@types+node@25.9.5/node_modules/@types/node
-lrwxrwxrwx 1 runner runner  77 Sep 13 16:54 react -> ../../../../node_modules/.pnpm/@types+react@19.1.17/node_modules/@types/react
-lrwxrwxrwx 1 runner runner 106 Sep 13 16:54 react-dom -> ../../../../node_modules/.pnpm/@types+react-dom@19.1.11_@types+react@19.1.17/node_modules/@types/react-dom
+== E6 pnpm config get public-hoist-pattern ==
+undefined
 
-== D3e readlink -f artifacts/trivia-game/node_modules/@types/react ==
-/home/runner/workspace/node_modules/.pnpm/@types+react@19.1.17/node_modules/@types/react
+== E6 pnpm config get hoist ==
+undefined
 
-== D3e readlink -f artifacts/trivia-game/node_modules/recharts ==
-/home/runner/workspace/node_modules/.pnpm/recharts@2.15.4_react-dom@19.1.0_react@19.1.0__react@19.1.0/node_modules/recharts
-
-== D3e ls $(readlink -f artifacts/trivia-game/node_modules/recharts)/.. | head -40 ==
-clsx
-eventemitter3
-lodash
-react
-react-dom
-react-is
-react-smooth
-recharts
-recharts-scale
-tiny-invariant
-victory-vendor
-
-== D3f cat artifacts/trivia-game/tsconfig.json ==
-{
-  "extends": "../../tsconfig.base.json",
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "build", "dist", "**/*.test.ts"],
-  "compilerOptions": {
-    "noEmit": true,
-    "jsx": "preserve",
-    "lib": ["esnext", "dom", "dom.iterable"],
-    "resolveJsonModule": true,
-    "allowImportingTsExtensions": true,
-    "moduleResolution": "bundler",
-    "types": ["node", "vite/client"],
-    "paths": {
-      "@/*": ["./src/*"]
-    }
-  },
-  "references": [
-    {
-      "path": "../../lib/api-client-react"
-    }
-  ]
-}
-
-== D3f cat tsconfig.base.json ==
-{
-  "compilerOptions": {
-    "incremental": true,
-    "isolatedModules": true,
-    "lib": ["es2022"],
-    "module": "esnext",
-    "moduleResolution": "bundler",
-    "noEmitOnError": true,
-    "noFallthroughCasesInSwitch": true,
-    "noImplicitOverride": false,
-    "noImplicitReturns": true,
-    "noUnusedLocals": false,
-    "noImplicitAny": true,
-    "noImplicitThis": true,
-    "strictNullChecks": true,
-    "strictFunctionTypes": false,
-    "strictBindCallApply": true,
-    "strictPropertyInitialization": true,
-    "useUnknownInCatchVariables": true,
-    "alwaysStrict": true,
-    "skipLibCheck": true,
-    "target": "es2022",
-    "types": [],
-    "customConditions": ["workspace"]
-  }
-}
-
-== D3g env | grep -i -E '^(NODE_PATH|TS_|TSC_|NODE_OPTIONS|npm_config_)' | sed 's/=.*token.*/=<hidden>/I' ==
-NODE_OPTIONS=--use-openssl-ca
-NPM_CONFIG_REGISTRY=http://package-firewall.replit.internal/npm/
-npm_config_prefix=/home/runner/workspace/.config/npm/node_global
-npm_config_registry=http://package-firewall.replit.internal/npm/
-
-== D3h ls /home/runner/workspace/../node_modules 2>/dev/null | head ==
-
-
-== D3h ls /home/runner/node_modules/@types 2>/dev/null | head ==
-
+== E6 ls -la node_modules/.pnpm/@types+react@19.1.17/node_modules/@types/ | head ==
+total 0
+drwxr-xr-x 1 runner runner  10 Aug 11 15:38 .
+drwxr-xr-x 1 runner runner  26 Jul 31 10:15 ..
+drwxr-xr-x 1 runner runner 278 Aug 11 15:38 react
 
 END OF REPORT
