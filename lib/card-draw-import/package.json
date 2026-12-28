@@ -7,6 +7,6 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test src/csv.test.ts src/cardDrawImport.test.ts"
+    "test": "node --experimental-strip-types --test src/csv.test.ts src/cardDrawImport.test.ts src/finale.test.ts"
   }
 }

@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CardDrawHostCard } from './cardDrawHostCard';
+import type { CardDrawHostFinale } from './cardDrawHostFinale';
 import type { CardDrawHostRound } from './cardDrawHostRound';
 import type { CardDrawHostStanding } from './cardDrawHostStanding';
 import type { CardDrawPhase } from './cardDrawPhase';
@@ -22,4 +23,5 @@ export interface CardDrawHostView {
   cards: CardDrawHostCard[];
   round: CardDrawHostRound | null;
   standings: CardDrawHostStanding[];
+  finale: CardDrawHostFinale | null;
 }

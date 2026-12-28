@@ -6,6 +6,7 @@ import type {
   CardDrawHostView,
   CardDrawImportInput,
   CardDrawLobby,
+  CardDrawRejoinCode,
   CardDrawPlayerView,
   CardDrawSubmissionAck,
 } from "./generated/types";
@@ -97,12 +98,24 @@ export const CardDrawPlayerRoundSchema = zod.object({
   result: CardDrawPlayerResultSchema.nullable(),
 });
 
+/**
+ * The grand finale as a player sees it: one unscored card that everyone
+ * answers aloud once every regular card has been played. The question is
+ * null until the host starts the finale.
+ */
+export const CardDrawPlayerFinaleSchema = zod.object({
+  started: zod.boolean(),
+  question: CardDrawQuestionSchema.nullable(),
+});
+
 /** A player's view. The same shape before and after the reveal. */
 export const CardDrawPlayerViewSchema = zod.object({
   gameId: zod.number(),
   revision: zod.number(),
   phase: CardDrawPhaseSchema,
   round: CardDrawPlayerRoundSchema.nullable(),
+  // null until every regular card has been played, and for a deck with no finale card.
+  finale: CardDrawPlayerFinaleSchema.nullable(),
 });
 
 /**
@@ -201,14 +214,30 @@ export const CardDrawHostRoundSchema = zod.object({
   performance: CardDrawHostPerformanceSchema.nullable(),
 });
 
+/**
+ * The deck's grand finale card on the host screen. It is not one of `cards`:
+ * it is never drawn or scored. `ready` once every regular card has been
+ * played and none is in play. The question is null until the host starts
+ * the finale, so opening it early shows nothing.
+ */
+export const CardDrawHostFinaleSchema = zod.object({
+  cardNumber: zod.number(),
+  ready: zod.boolean(),
+  startedAt: zod.string().nullable(),
+  question: CardDrawQuestionSchema.nullable(),
+});
+
 export const CardDrawHostViewSchema = zod.object({
   gameId: zod.number(),
   revision: zod.number(),
   phase: CardDrawPhaseSchema,
   deckFrozenAt: zod.string().nullable(),
+  // The regular cards. The finale card is never among them.
   cards: zod.array(CardDrawHostCardSchema),
   round: CardDrawHostRoundSchema.nullable(),
   standings: zod.array(CardDrawHostStandingSchema),
+  // null for a deck with no finale card.
+  finale: CardDrawHostFinaleSchema.nullable(),
 });
 
 // ── Requests ─────────────────────────────────────────────────────────────────
@@ -323,6 +352,8 @@ export const CardDrawDeckSchema = zod.object({
   maxCards: zod.number().int(),
   maxCardNumber: zod.number().int(),
   cards: zod.array(CardDrawDeckCardSchema),
+  // The number of the grand finale card, one of `cards`, or null when the deck has none.
+  finaleCardNumber: zod.number().int().nullable(),
   questions: zod.array(CardDrawDeckQuestionSchema),
 });
 
@@ -340,6 +371,9 @@ export const CardDrawDeckBody = zod.object({
     cardNumber: zod.number().int(),
     questionId: zod.number().int().positive(),
   }).strict()).max(CARD_DRAW_DECK_BODY_MAX_CARDS),
+  // Which of `cards` is the grand finale: its number, or null for none. Left
+  // out, the card that is the finale now stays the finale.
+  finaleCardNumber: zod.number().int().nullable().optional(),
 }).strict();
 
 /** Longest text, and most choices or aliases, an import request may carry for one card. */
@@ -365,6 +399,8 @@ export const CardDrawImportBody = zod.object({
     choices: zod.array(zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT)).max(CARD_DRAW_IMPORT_BODY_MAX_LIST),
     acceptedAnswer: zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT),
     aliases: zod.array(zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT)).max(CARD_DRAW_IMPORT_BODY_MAX_LIST),
+    // The deck's grand finale card. At most one card may say so.
+    finale: zod.boolean().optional(),
   }).strict()).min(1).max(CARD_DRAW_DECK_BODY_MAX_CARDS),
 }).strict();
 
@@ -374,7 +410,10 @@ export const CardDrawLobbySchema = zod.object({
   topic: zod.string(),
   status: zod.enum(["waiting", "active", "completed"]),
   accessCode: zod.string().nullable(),
+  // The regular cards' numbers. The finale card is not among them.
   cardNumbers: zod.array(zod.number().int()),
+  // The grand finale card's number, or null when the deck has none.
+  finaleCardNumber: zod.number().int().nullable(),
   deckReady: zod.boolean(),
   launchAvailable: zod.boolean(),
   // The deck holds a prediction card, so a featured player must be chosen.
@@ -385,6 +424,29 @@ export const CardDrawLobbySchema = zod.object({
     userId: zod.number().int(),
     name: zod.string(),
   })),
+});
+
+// ── Rejoining ────────────────────────────────────────────────────────────────
+
+/** How many digits a rejoin code has. */
+export const CARD_DRAW_REJOIN_CODE_LENGTH = 6;
+
+/** Path of POST /api/games/:gameId/card-draw/players/:userId/rejoin-code. */
+export const CardDrawRejoinCodeParams = zod.object({
+  gameId: zod.coerce.number().int().positive(),
+  userId: zod.coerce.number().int().positive(),
+});
+
+/**
+ * What the host gets when they make a rejoin code for a player who lost
+ * their place. The code is shown once, here, and only to the host.
+ */
+export const CardDrawRejoinCodeSchema = zod.object({
+  gameId: zod.number().int(),
+  userId: zod.number().int(),
+  name: zod.string(),
+  code: zod.string(),
+  expiresAt: zod.string(),
 });
 
 // ── Keep runtime validation and the generated types in step ─────────────────
@@ -411,11 +473,13 @@ const deckMatchesGeneratedType: Same<zod.infer<typeof CardDrawDeckSchema>, CardD
 const deckBodyMatchesGeneratedType: Same<zod.infer<typeof CardDrawDeckBody>, CardDrawDeckInput> = true;
 const importBodyMatchesGeneratedType: Same<zod.infer<typeof CardDrawImportBody>, CardDrawImportInput> = true;
 const lobbyMatchesGeneratedType: Same<zod.infer<typeof CardDrawLobbySchema>, CardDrawLobby> = true;
+const rejoinCodeMatchesGeneratedType: Same<zod.infer<typeof CardDrawRejoinCodeSchema>, CardDrawRejoinCode> = true;
 void availabilityMatchesGeneratedType;
 void deckMatchesGeneratedType;
 void deckBodyMatchesGeneratedType;
 void importBodyMatchesGeneratedType;
 void lobbyMatchesGeneratedType;
+void rejoinCodeMatchesGeneratedType;
 void playerViewMatchesGeneratedType;
 void submissionAckMatchesGeneratedType;
 void hostViewMatchesGeneratedType;

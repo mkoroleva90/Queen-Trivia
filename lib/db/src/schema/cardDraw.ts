@@ -18,7 +18,7 @@ import { usersTable } from "./users";
 import { gameParticipantsTable } from "./gameParticipants";
 
 /**
- * Card Draw storage (migrations 0015 and 0016).
+ * Card Draw storage (migrations 0015 to 0019).
  *
  * A game opts in with games.play_mode = 'card_draw'. Everything below is
  * unused by self-paced games, including Host & play.
@@ -70,6 +70,9 @@ export const cardDrawCardsTable = pgTable(
       .notNull()
       .default("question"),
     questionId: integer("question_id"),
+    // The deck's grand finale card: kept for the end of the game, answered
+    // aloud by everyone and never scored. It is not drawn as a regular card.
+    isFinale: boolean("is_finale").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -88,6 +91,10 @@ export const cardDrawCardsTable = pgTable(
       "card_draw_cards_question_card_check",
       sql`${t.cardKind} <> 'question' OR ${t.questionId} IS NOT NULL`,
     ),
+    // A deck has at most one finale card.
+    uniqueIndex("card_draw_cards_one_finale_per_game")
+      .on(t.gameId)
+      .where(sql`${t.isFinale}`),
   ],
 );
 
@@ -181,6 +188,8 @@ export const cardDrawGamesTable = pgTable(
     // who joined. Emptied when that player leaves the game. The row can
     // exist before launch to hold this choice; the deck is still not frozen.
     featuredParticipantId: integer("featured_participant_id"),
+    // When the host started the grand finale. Null until then.
+    finaleStartedAt: timestamp("finale_started_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -277,3 +286,33 @@ export type CardDrawRound = typeof cardDrawRoundsTable.$inferSelect;
 export type CardDrawGame = typeof cardDrawGamesTable.$inferSelect;
 export type CardDrawSubmission = typeof cardDrawSubmissionsTable.$inferSelect;
 export type CardDrawAward = typeof cardDrawAwardsTable.$inferSelect;
+
+/**
+ * A short code the host gives to a player who lost their place, so they come
+ * back as the same player instead of joining again as a second one. Only a
+ * hash is kept. A code works once, for a short time, and stops working after
+ * a few wrong tries. At most one per player per game.
+ */
+export const cardDrawRejoinCodesTable = pgTable(
+  "card_draw_rejoin_codes",
+  {
+    id: serial("id").primaryKey(),
+    gameId: integer("game_id")
+      .notNull()
+      .references(() => gamesTable.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => usersTable.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    failedAttempts: integer("failed_attempts").notNull().default(0),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique("card_draw_rejoin_codes_game_user_key").on(t.gameId, t.userId),
+    check("card_draw_rejoin_codes_failed_attempts_check", sql`${t.failedAttempts} >= 0`),
+  ],
+);

@@ -8,6 +8,7 @@ import {
   CARD_DRAW_IMPORT_LIMITS,
   cardDrawImportCards,
   cardDrawImportFormatCounts,
+  setCardDrawImportFinale,
   cardDrawImportNumberLabel,
   checkCardDrawImportRows,
   readCardDrawImport,
@@ -83,7 +84,12 @@ export function CardDrawImportDialog({ gameId, onClose, onImported }: Props) {
   };
 
   const changeRow = (next: CardDrawImportRow) => {
-    setRows((current) => current?.map((row) => (row.id === next.id ? next : row)) ?? null);
+    setRows((current) => {
+      if (!current) return null;
+      const replaced = current.map((row) => (row.id === next.id ? next : row));
+      // A deck has one grand finale: ticking a card takes the tick off any other.
+      return next.finale === true ? setCardDrawImportFinale(replaced, next.id, true) : replaced;
+    });
     setEdited(true);
     setSaveError(null);
   };
@@ -243,6 +249,11 @@ export function CardDrawImportDialog({ gameId, onClose, onImported }: Props) {
               <p className="font-semibold text-white" data-testid="card-draw-import-kinds">
                 {copy.summaryKinds(cardDrawImportFormatCounts(rows))}
               </p>
+              {check && check.finaleNumbers.length === 1 && (
+                <p className="font-semibold text-[#ffe500]" data-testid="card-draw-import-finale-line">
+                  {copy.summaryFinale(cardDrawImportNumberLabel(check.finaleNumbers[0]))}
+                </p>
+              )}
               <p className="text-[#9aa6bc]">{copy.templateNote(first, last)}</p>
               {/* Skipped numbers are fine: this only says which ones the deck does not use. */}
               {check && check.missingNumbers.length > 0 && (

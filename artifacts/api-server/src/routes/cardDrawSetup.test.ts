@@ -333,6 +333,7 @@ describe("Card Draw setup — numbering the cards", () => {
       maxCards: 18,
       maxCardNumber: 99,
       cards: [],
+      finaleCardNumber: null,
       questions: [
         { questionId: lighthouseId, questionText: LIGHTHOUSE.text, questionType: "multiple_choice", playable: true },
         { questionId: bakerId, questionText: BAKER.text, questionType: "write_in", playable: true },
@@ -581,6 +582,7 @@ describe("Card Draw setup — lobby, roster and starting", () => {
       status: "waiting",
       accessCode: game.code,
       cardNumbers: [2, 7, 15],
+      finaleCardNumber: null,
       deckReady: true,
       launchAvailable: false,
       // No prediction card in this deck, so nobody needs to be featured.
@@ -868,7 +870,9 @@ describe("Card Draw setup — the local test deck", () => {
     assert.equal(deck.status, 200, JSON.stringify(deck.body));
     assert.equal(deck.body.enabled, true);
     assert.equal(deck.body.editable, true);
-    assert.deepEqual(deck.body.cards.map((card: { cardNumber: number }) => card.cardNumber), [2, 4, 7, 9, 12, 15]);
+    assert.deepEqual(deck.body.cards.map((card: { cardNumber: number }) => card.cardNumber), [2, 4, 7, 9, 12, 15, 18]);
+    // Card 18 is kept apart as the grand finale.
+    assert.equal(deck.body.finaleCardNumber, 18);
     assert.equal(deck.body.questions.every((question: { playable: boolean }) => question.playable), true);
     // Saving it back unchanged is accepted.
     assert.equal((await asHost(seedHostAccount).put(deckPath({ id: seeded.gameId }), { enabled: true, cards: deck.body.cards })).status, 200);

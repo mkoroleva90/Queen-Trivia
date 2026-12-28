@@ -142,12 +142,16 @@ export default function ResultsScreen() {
     refetchInterval: 10000,
   });
 
+  // Never trusted from the game screen's cache (staleTime 0): a phone that
+  // reopened the game moments before it ended (a reload, or a rejoin) still
+  // holds the empty lists a live Card Draw game gives players, and would
+  // otherwise show no review.
   const { data: questions = [] } = useListGameQuestions(gameId, {
-    query: { enabled: !!gameId && !!playerToken, queryKey: getListGameQuestionsQueryKey(gameId) },
+    query: { enabled: !!gameId && !!playerToken, queryKey: getListGameQuestionsQueryKey(gameId), staleTime: 0 },
     request: playerRequest,
   });
   const { data: myAnswers = [] } = useListUserAnswers(gameId, userId, {
-    query: { enabled: !!gameId && !!userId && !!playerToken, queryKey: getListUserAnswersQueryKey(gameId, userId) },
+    query: { enabled: !!gameId && !!userId && !!playerToken, queryKey: getListUserAnswersQueryKey(gameId, userId), staleTime: 0 },
     request: playerRequest,
   });
 

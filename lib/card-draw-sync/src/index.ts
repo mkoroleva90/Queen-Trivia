@@ -423,6 +423,8 @@ export type CardDrawPlayerScreenSnapshot = {
     /** Set only for a dare or story card. */
     performance?: { performerName: string | null; isPerformer: boolean } | null;
   } | null;
+  /** Set once every regular card has been played in a deck that has a grand finale. */
+  finale?: { started: boolean } | null;
 };
 
 export type CardDrawPlayerStage =
@@ -440,6 +442,10 @@ export type CardDrawPlayerStage =
   | "performing"
   /** The host revealed the card. */
   | "revealed"
+  /** Every regular card is done: scores are locked and the grand finale is next. */
+  | "finale_ready"
+  /** The grand finale: one question for everyone, answered aloud, for no points. */
+  | "finale"
   /** The game is over. */
   | "completed";
 
@@ -469,7 +475,11 @@ export function cardDrawPlayerScreen(
   if (!snapshot) return { stage: "loading", answer: null, result: null };
 
   const round = snapshot.round;
-  if (!round || snapshot.phase === "waiting_for_draw") return { stage: "waiting", answer: null, result: null };
+  if (!round || snapshot.phase === "waiting_for_draw") {
+    // Between cards. With every regular card done, the finale takes over.
+    if (snapshot.finale) return { stage: snapshot.finale.started ? "finale" : "finale_ready", answer: null, result: null };
+    return { stage: "waiting", answer: null, result: null };
+  }
 
   const answer = round.submittedAnswer
     ?? (receipt && receipt.roundId === round.roundId ? receipt.submittedAnswer : null);
@@ -732,6 +742,8 @@ export type CardDrawHostScreenSnapshot = {
     performance?: { performerUserId: number | null } | null;
   } | null;
   standings: Array<{ userId: number; userName: string; totalPoints: number; rank: number }>;
+  /** The deck's grand finale card, when it has one. Never one of `cards`. */
+  finale?: { cardNumber: number; ready: boolean; startedAt: string | null } | null;
 };
 
 export type CardDrawHostStage =
@@ -746,7 +758,11 @@ export type CardDrawHostStage =
   /** A dare or story card is being performed: the host chooses who drew it and awards it. */
   | "performing"
   /** The card is revealed: the results board. */
-  | "revealed";
+  | "revealed"
+  /** Every regular card is done: scores are locked and the host can start the grand finale. */
+  | "finale_ready"
+  /** The grand finale is on every screen: nothing to score, only the final standings to reveal. */
+  | "finale";
 
 /** One line of the results board for a revealed card. */
 export type CardDrawBoardRow = {
@@ -777,6 +793,8 @@ export type CardDrawHostScreen = {
   missingCount: number;
   /** The results board. Only ever set once the card is revealed. */
   board: CardDrawBoardRow[] | null;
+  /** The number on the deck's grand finale card, or null when it has none. It is never one of `cards`. */
+  finaleCardNumber: number | null;
 };
 
 /**
@@ -793,13 +811,16 @@ export function cardDrawHostScreen(snapshot: CardDrawHostScreenSnapshot | null):
   if (!snapshot) {
     return {
       stage: "loading", cards: [], unplayedCards: 0, cardNumber: null,
-      players: [], answeredCount: 0, playerCount: 0, missingCount: 0, board: null,
+      players: [], answeredCount: 0, playerCount: 0, missingCount: 0, board: null, finaleCardNumber: null,
     };
   }
 
   const round = snapshot.round;
+  const finale = snapshot.finale ?? null;
   const stage: CardDrawHostStage =
-    !round || snapshot.phase === "waiting_for_draw" ? "draw"
+    !round || snapshot.phase === "waiting_for_draw"
+      // Between cards. With every regular card done, the finale takes over.
+      ? finale?.startedAt ? "finale" : finale?.ready ? "finale_ready" : "draw"
       : snapshot.phase === "revealed" ? "revealed"
         // A dare or story card is never answered or locked: it waits for the award.
         : round.performance && (snapshot.phase === "open" || snapshot.phase === "locked") ? "performing"
@@ -856,6 +877,7 @@ export function cardDrawHostScreen(snapshot: CardDrawHostScreenSnapshot | null):
     playerCount: players.length,
     missingCount: players.length - answeredCount,
     board,
+    finaleCardNumber: finale?.cardNumber ?? null,
   };
 }
 

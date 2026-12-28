@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2, Sparkles } from "lucide-react";
 import { COPY } from "@workspace/copy";
 import {
   getListGameQuestionsQueryKey,
@@ -36,7 +36,9 @@ type Props = {
 /**
  * Card Draw in the game editor: the opt-in switch and the number printed on
  * each question's card. Shown only while Card Draw setup is switched on, or
- * for a game that already uses it. The mobile twin is
+ * for a game that already uses it. One card can be marked as the grand
+ * finale: it is kept for the end, answered aloud and never scored. The
+ * mobile twin is
  * artifacts/mobile/components/admin/CardDrawDeckPanel.tsx.
  */
 export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
@@ -53,6 +55,8 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
   });
 
   const [draft, setDraft] = useState<CardNumberDraft>({});
+  // The question whose card is the grand finale, as the host has it now. One at most.
+  const [finaleQuestionId, setFinaleQuestionId] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +69,10 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
 
   // Show the saved numbers, unless the host is part-way through typing.
   useEffect(() => {
-    if (deck && !dirty) setDraft(draftFromCards(deck.cards));
+    if (deck && !dirty) {
+      setDraft(draftFromCards(deck.cards));
+      setFinaleQuestionId(deck.cards.find((card) => card.cardNumber === deck.finaleCardNumber)?.questionId ?? null);
+    }
   }, [deck, dirty]);
 
   const playableIds = useMemo(
@@ -88,10 +95,18 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
 
   const limits = { maxCards: deck.maxCards, maxCardNumber: deck.maxCardNumber };
   const check = checkDeckDraft(draft, playableIds, limits);
-  const changed = isDeckChanged(check.cards, deck.cards);
-  const savedLabels = deck.cards.map((card) => formatCardNumber(card.cardNumber)).join(", ");
+  // The finale is a card of the deck: a question with no number cannot be it.
+  const finaleCardNumber = check.cards.find((card) => card.questionId === finaleQuestionId)?.cardNumber ?? null;
+  const changed = isDeckChanged(check.cards, deck.cards) || finaleCardNumber !== deck.finaleCardNumber;
+  const savedLabels = deck.cards
+    .filter((card) => card.cardNumber !== deck.finaleCardNumber)
+    .map((card) => formatCardNumber(card.cardNumber))
+    .join(", ");
 
-  const save = async (next: { enabled: boolean; cards: CardDrawDeck["cards"] }, keepDraft: boolean) => {
+  const save = async (
+    next: { enabled: boolean; cards: CardDrawDeck["cards"]; finaleCardNumber?: number | null },
+    keepDraft: boolean,
+  ) => {
     setSaving(true);
     setError(null);
     try {
@@ -176,6 +191,7 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
       {deck.enabled && deck.editable && (
         <>
           <p className="text-sm text-[#c5ccda]">{COPY.cardDrawSetup.hostOnlyNote}</p>
+          <p className="text-sm text-[#9aa6bc]">{COPY.cardDrawSetup.finaleNote}</p>
 
           <ul className="space-y-2">
             {deck.questions.map((question, index) => {
@@ -191,6 +207,28 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
                       </p>
                       <p className="text-xs text-[#66728a]">{typeLabel}</p>
                     </div>
+                    {question.playable && (
+                      <button
+                        type="button"
+                        aria-pressed={finaleQuestionId === question.questionId}
+                        aria-label={finaleQuestionId === question.questionId
+                          ? COPY.cardDrawSetup.finaleUnsetLabel(index + 1)
+                          : COPY.cardDrawSetup.finaleSetLabel(index + 1)}
+                        data-testid="card-draw-finale-toggle"
+                        onClick={() => {
+                          setFinaleQuestionId(finaleQuestionId === question.questionId ? null : question.questionId);
+                          setDirty(true);
+                          setError(null);
+                        }}
+                        className={`flex shrink-0 items-center gap-1 rounded-lg border-[1.5px] px-2.5 py-2 text-xs font-bold transition ${
+                          finaleQuestionId === question.questionId
+                            ? "border-[#ffe500] bg-[#ffe500]/15 text-[#ffe500]"
+                            : "border-[#2b3446] text-[#66728a] hover:border-[#445067] hover:text-[#c5ccda]"
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> {COPY.cardDrawSetup.finaleBtn}
+                      </button>
+                    )}
                     {question.playable ? (
                       <input
                         type="text"
@@ -247,7 +285,7 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
             <button
               type="button"
               disabled={saving || !check.ok || !changed}
-              onClick={() => void save({ enabled: true, cards: check.cards }, false)}
+              onClick={() => void save({ enabled: true, cards: check.cards, finaleCardNumber }, false)}
               className="flex items-center gap-2 rounded-lg bg-[#f5138c] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#ff2a9c] disabled:opacity-40 disabled:hover:bg-[#f5138c]"
             >
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -262,9 +300,14 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
           <p className="mr-auto text-sm text-[#9aa6bc]">
             {changed && deck.editable
               ? COPY.cardDrawSetup.unsavedNote
-              : deck.cards.length > 0
+              : savedLabels !== ""
                 ? COPY.cardDrawSetup.cardList(savedLabels)
                 : COPY.cardDrawSetup.startNeedsCards}
+            {!(changed && deck.editable) && deck.finaleCardNumber !== null && (
+              <span className="mt-0.5 block font-semibold text-[#ffe500]" data-testid="card-draw-deck-finale">
+                {COPY.cardDrawSetup.finaleCard(formatCardNumber(deck.finaleCardNumber))}
+              </span>
+            )}
           </p>
           <button
             type="button"

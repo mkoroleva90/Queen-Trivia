@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { COPY } from '@workspace/copy';
 import type { CardDrawPlayerRound, CardDrawPlayerView } from '@workspace/api-client-react';
 import {
@@ -55,6 +56,9 @@ type Props = {
  * together; everyone else guesses the featured player's answer.
  * A dare or story card is performed at the table by whoever drew it: there
  * is nothing to answer, and the host's award shows once it is given.
+ * A deck's grand finale comes after every other card: the phone says scores
+ * are locked, then shows the finale question for everyone to answer aloud.
+ * There is nothing to send and nothing is scored.
  * The web twin is artifacts/trivia-game/src/components/game/CardDrawPlayer.tsx.
  */
 export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) {
@@ -166,6 +170,49 @@ export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) 
         ? notice('sparkles', colors.primary, COPY.cardDrawPlay.lobbyTitle, COPY.cardDrawPlay.lobbyBody)
         : notice('hourglass-outline', colors.secondary, COPY.cardDrawPlay.waitingTitle, COPY.cardDrawPlay.waitingBody);
       break;
+
+    case 'finale_ready':
+      body = notice('sparkles', '#ffe500', COPY.cardDrawPlay.finaleSoonTitle, COPY.cardDrawPlay.finaleSoonBody);
+      break;
+
+    case 'finale': {
+      const question = snapshot?.finale?.question ?? null;
+      const choices = ((question?.options as { choices?: unknown } | null | undefined)?.choices as unknown[] | undefined ?? [])
+        .filter((choice): choice is string => typeof choice === 'string');
+      body = (
+        <LinearGradient
+          colors={['rgba(255,0,128,.28)', 'rgba(15,23,36,.9)', 'rgba(255,229,0,.2)']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.finale}
+          testID="card-draw-finale"
+        >
+          <View style={styles.finaleSparkRow}>
+            <Ionicons name="sparkles" size={22} color="#ffe500" />
+            <Ionicons name="sparkles" size={36} color="#ff5aa8" />
+            <Ionicons name="sparkles" size={22} color="#ffe500" />
+          </View>
+          <Text style={styles.finaleTitle}>{COPY.cardDraw.finaleTitle}</Text>
+          <View style={styles.finaleTagline}>
+            <Text style={styles.finaleTaglineText} testID="card-draw-finale-tagline">{COPY.cardDraw.finaleTagline}</Text>
+          </View>
+          {question && (
+            <Text style={styles.finaleQuestion} testID="card-draw-finale-question">{question.questionText}</Text>
+          )}
+          {choices.length > 0 && (
+            <View style={styles.finaleChoices}>
+              {choices.map((choice) => (
+                <View key={choice} style={[styles.finaleChoice, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Text style={[styles.finaleChoiceText, { color: colors.foreground }]}>{choice}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          <Text style={styles.finaleBody}>{COPY.cardDrawPlay.finaleBody}</Text>
+        </LinearGradient>
+      );
+      break;
+    }
 
     case 'open':
       body = round && (
@@ -369,6 +416,27 @@ const styles = StyleSheet.create({
   performedAward: { alignSelf: 'stretch', borderRadius: 16, borderWidth: 2, paddingHorizontal: 16, paddingVertical: 20, alignItems: 'center', gap: 6 },
   performedNumber: { fontSize: 72, lineHeight: 76, fontWeight: '900', fontVariant: ['tabular-nums'] },
   performedLabel: { fontSize: 16, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase', textAlign: 'center' },
+  finale: {
+    borderRadius: 24, borderWidth: 2, padding: 26, gap: 16, alignItems: 'center', overflow: 'hidden',
+    borderColor: 'rgba(255,229,0,.6)',
+  },
+  finaleSparkRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  finaleTitle: {
+    fontSize: 30, lineHeight: 36, fontWeight: '900', letterSpacing: 2, textTransform: 'uppercase', textAlign: 'center',
+    color: '#ffe500', fontFamily: 'Manrope_800ExtraBold',
+  },
+  finaleTagline: {
+    borderRadius: 999, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 6,
+    backgroundColor: 'rgba(255,229,0,.14)', borderColor: 'rgba(255,229,0,.5)',
+  },
+  finaleTaglineText: { fontSize: 13, fontWeight: '800', letterSpacing: 1.3, textTransform: 'uppercase', textAlign: 'center', color: '#ffe500' },
+  finaleQuestion: {
+    fontSize: 24, lineHeight: 32, fontWeight: '800', textAlign: 'center', color: '#ffffff', fontFamily: 'Manrope_800ExtraBold',
+  },
+  finaleChoices: { alignSelf: 'stretch', gap: 8 },
+  finaleChoice: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12 },
+  finaleChoiceText: { fontSize: 15, fontWeight: '600' },
+  finaleBody: { fontSize: 14, lineHeight: 20, textAlign: 'center', color: '#c9d3e6' },
   retryBox: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 10, backgroundColor: 'rgba(255,0,128,.10)' },
   retryTitle: { fontSize: 14, fontWeight: '800' },
   retryBody: { fontSize: 14, fontWeight: '500', lineHeight: 20 },

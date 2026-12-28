@@ -6,8 +6,15 @@ import {
     usersTable,
     gamesTable,
     gameAccessGrantsTable,
+    gameParticipantsTable,
     removedParticipantsTable,
+    cardDrawRejoinCodesTable,
 } from "@workspace/db";
+import {
+    CARD_DRAW_REJOIN_MAX_FAILED_ATTEMPTS,
+    comparablePlayerName,
+    rejoinCodeMatches,
+} from "../lib/cardDrawRejoin.ts";
 import { toJsonSafe } from "../lib/serialize.ts";
 import { triviaJoinRateLimit } from "../middleware/authRateLimit.ts";
 import { generateMobileToken, revokeMobileBearerToken } from "../lib/mobileAuth.ts";
@@ -34,6 +41,7 @@ if (!parsed.success) {
 const code = parsed.data.code.trim();
 const normalizedCode = code.toUpperCase();
 const name = typeof parsed.data.name === "string" ? parsed.data.name.trim() : "";
+const rejoinCode = typeof parsed.data.rejoinCode === "string" ? parsed.data.rejoinCode.trim() : "";
 
 if (!code) {
     res.status(400).json({ error: "Access code is required" });
@@ -71,6 +79,7 @@ const loginResult = await db.transaction(async (tx) => {
     const matchedGames = await tx
         .select({
             id: gamesTable.id,
+            playMode: gamesTable.playMode,
         })
         .from(gamesTable)
         .where(and(
@@ -112,6 +121,57 @@ const loginResult = await db.transaction(async (tx) => {
         return { kind: "existing" as const, gameId: matchedGame.id, user: existingUser };
     }
 
+    // Card Draw: a name that a player of this game already has is not given
+    // to a second player. Someone coming back on a new phone or a cleared
+    // browser would otherwise be counted twice. The name alone never brings
+    // them back as that player either — that would let anyone take over a
+    // player by typing their name. It takes a rejoin code, which only the
+    // host can make, works once and stops working after a few wrong tries.
+    if (matchedGame.playMode === "card_draw") {
+        const wanted = comparablePlayerName(name);
+        const players = await tx
+            .select({ user: usersTable })
+            .from(gameParticipantsTable)
+            .innerJoin(usersTable, eq(gameParticipantsTable.userId, usersTable.id))
+            .where(eq(gameParticipantsTable.gameId, matchedGame.id));
+        const sameName = players.filter((player) => comparablePlayerName(player.user.name) === wanted);
+        if (sameName.length > 0) {
+            if (!rejoinCode) return { kind: "name-in-use" as const };
+            for (const player of sameName) {
+                const [stored] = await tx
+                    .select()
+                    .from(cardDrawRejoinCodesTable)
+                    .where(and(
+                        eq(cardDrawRejoinCodesTable.gameId, matchedGame.id),
+                        eq(cardDrawRejoinCodesTable.userId, player.user.id),
+                    ))
+                    .for("update");
+                if (!stored
+                    || stored.usedAt !== null
+                    || stored.expiresAt.getTime() <= Date.now()
+                    || stored.failedAttempts >= CARD_DRAW_REJOIN_MAX_FAILED_ATTEMPTS) continue;
+                if (!rejoinCodeMatches(matchedGame.id, player.user.id, rejoinCode, stored.codeHash)) {
+                    await tx
+                        .update(cardDrawRejoinCodesTable)
+                        .set({ failedAttempts: sql`${cardDrawRejoinCodesTable.failedAttempts} + 1` })
+                        .where(eq(cardDrawRejoinCodesTable.id, stored.id));
+                    continue;
+                }
+                // The code is spent: it never works a second time.
+                await tx
+                    .update(cardDrawRejoinCodesTable)
+                    .set({ usedAt: sql`clock_timestamp()` })
+                    .where(eq(cardDrawRejoinCodesTable.id, stored.id));
+                await tx
+                    .insert(gameAccessGrantsTable)
+                    .values({ gameId: matchedGame.id, userId: player.user.id })
+                    .onConflictDoNothing();
+                return { kind: "rejoined" as const, gameId: matchedGame.id, user: player.user };
+            }
+            return { kind: "rejoin-refused" as const };
+        }
+    }
+
     // Always create a new user row — name is a display label, not an identity
     // key. Reusing by name would let callers impersonate another player.
     const [user] = await tx.insert(usersTable).values({ name }).returning();
@@ -131,6 +191,15 @@ if (loginResult.kind === "revoked") {
 }
 if (loginResult.kind === "missing-user") {
     res.status(401).json({ error: "Session user not found" });
+    return;
+}
+if (loginResult.kind === "name-in-use") {
+    res.status(409).json({ error: COPY.cardDrawRejoin.nameInUse, code: "name_in_use" });
+    return;
+}
+if (loginResult.kind === "rejoin-refused") {
+    // One answer for a wrong, used, expired or worn-out code.
+    res.status(403).json({ error: COPY.cardDrawRejoin.codeRefused, code: "rejoin_code_invalid" });
     return;
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Crown, Hourglass, Loader2, Lock, WifiOff, X } from "lucide-react";
+import { Check, Crown, Hourglass, LifeBuoy, Loader2, Lock, PartyPopper, Sparkles, WifiOff, X } from "lucide-react";
 import { COPY } from "@workspace/copy";
 import { getListGamesQueryKey, type CardDrawHostView, type Game } from "@workspace/api-client-react";
 import {
@@ -20,6 +20,7 @@ import { formatCardNumber } from "@workspace/card-draw-setup";
 import { useCardDrawHostSync } from "@/hooks/useCardDrawSync";
 import { getSafeImageUrl } from "@/pages/GamePlay";
 import { CardDrawPredictionSummary } from "@/components/admin/CardDrawPredictionSummary";
+import { CardDrawRejoinDialog } from "@/components/admin/CardDrawRejoinDialog";
 import {
   awardCardDrawRound,
   drawNextCardDrawCard,
@@ -27,6 +28,7 @@ import {
   lockCardDrawRound,
   openCardDrawCard,
   revealCardDrawRound,
+  startCardDrawFinale,
 } from "@/lib/cardDrawHostApi";
 
 /** The fewer numbers on a row, the larger each one is drawn. */
@@ -55,6 +57,12 @@ const PRIMARY_BTN =
  * it, taps a score from 1 to 5 (or Pass, for 0 points) and confirms the
  * player and the score before it is saved. Saving reveals the card, and the
  * award is shown above the board.
+ * A deck may keep one card for a grand finale. It sits apart on the number
+ * grid and says to save it for later if it is tapped early. Once every other
+ * card has been played the scores are locked and the host starts the finale:
+ * its question goes on every screen, everyone answers aloud, nothing is
+ * scored, and the host reveals the final standings.
+ * A player who lost their place gets a one-time rejoin code from here.
  * The mobile twin is artifacts/mobile/components/admin/CardDrawHostScreen.tsx.
  */
 export function CardDrawHostScreen({ game, onFinished }: Props) {
@@ -69,7 +77,10 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
 
   const { snapshot, connected, refresh, ingest } = useCardDrawHostSync(game.id, { onGameEnded: finished });
   const screen = cardDrawHostScreen(snapshot);
-  const columns = cardDrawGridColumns(screen.cards.length);
+  const finaleNumber = screen.finaleCardNumber;
+  const finaleLabel = finaleNumber === null ? "" : formatCardNumber(finaleNumber);
+  // The finale card has its own place on the grid, after the regular cards.
+  const columns = cardDrawGridColumns(screen.cards.length + (finaleNumber === null ? 0 : 1));
   const round = snapshot?.round ?? null;
   const roundId = round?.roundId ?? null;
 
@@ -86,6 +97,10 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
   const [performerId, setPerformerId] = useState<number | null>(null);
   // The score the host tapped for that player, waiting to be confirmed. Nothing is saved until then.
   const [pendingPoints, setPendingPoints] = useState<CardDrawPerformancePoints | null>(null);
+  // The finale card was tapped before its time: say so, and show nothing of the card.
+  const [finaleNotice, setFinaleNotice] = useState(false);
+  // The list of players to make a rejoin code for.
+  const [rejoinOpen, setRejoinOpen] = useState(false);
   // Only say "reconnecting" once there has been a connection to lose.
   const wasConnected = useRef(false);
   if (connected) wasConnected.current = true;
@@ -95,6 +110,7 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
     setConfirm(null);
     setPerformerId(null);
     setPendingPoints(null);
+    setFinaleNotice(false);
   }, [roundId, screen.stage]);
 
   const failed = (err: unknown) => {
@@ -160,7 +176,13 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
         : null;
 
   const cardLabel = screen.cardNumber === null ? "" : formatCardNumber(screen.cardNumber);
-  const canFinish = screen.stage === "draw" || screen.stage === "revealed";
+  // Once the finale is on screen, its own button ends the game.
+  const canFinish = screen.stage === "draw" || screen.stage === "revealed" || screen.stage === "finale_ready";
+  // The last regular card is on the board and a finale is waiting.
+  const finaleIsNext = finaleNumber !== null && screen.unplayedCards === 0;
+  const finaleQuestion = snapshot?.finale?.question ?? null;
+  const finaleImageUrl = getSafeImageUrl(finaleQuestion?.imageUrl);
+  const finaleListed = (finaleQuestion?.options as { choices?: string[] } | null | undefined)?.choices;
   const imageUrl = getSafeImageUrl(round?.question?.imageUrl);
   const options = round?.question?.options as { choices?: string[] } | null | undefined;
   const listed = options?.choices;
@@ -265,7 +287,10 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
   // ── Totals, as they stood after the last reveal ──
   const standings = snapshot && snapshot.standings.length > 0 && (
     <div className={`${PANEL} p-5 space-y-3`}>
-      <p className="text-xs font-bold uppercase tracking-[.2em] text-[#66728a]">{COPY.cardDrawHost.standingsTitle}</p>
+      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-[.2em] text-[#66728a]" data-testid="card-draw-standings-title">
+        {(screen.stage === "finale_ready" || screen.stage === "finale") && <Lock className="h-3.5 w-3.5" />}
+        {screen.stage === "finale_ready" || screen.stage === "finale" ? COPY.cardDrawHost.scoresLocked : COPY.cardDrawHost.standingsTitle}
+      </p>
       <ol className="space-y-1.5">
         {snapshot.standings.map((standing) => (
           <li key={standing.userId} className="flex items-center gap-3 text-[#eef2f8]">
@@ -327,7 +352,111 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
                   </button>
                 );
               })}
+              {finaleNumber !== null && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setFinaleNotice(true)}
+                  aria-label={COPY.cardDrawHost.finaleCardLabel(finaleLabel)}
+                  data-testid="card-draw-finale-tile"
+                  className="flex aspect-square flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#ffe500]/60 bg-[#ffe500]/10 text-[#ffe500] transition hover:bg-[#ffe500]/20 disabled:opacity-60"
+                >
+                  <span className={`${NUMBER_SIZE[columns]} font-black tabular-nums`}>{finaleLabel}</span>
+                  <span className="mt-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-[.18em]">
+                    <Sparkles className="h-3 w-3" /> {COPY.cardDrawHost.finaleTag}
+                  </span>
+                </button>
+              )}
             </div>
+            {finaleNotice && (
+              <p
+                role="status"
+                data-testid="card-draw-finale-early"
+                className="flex items-center justify-center gap-3 rounded-2xl border-2 border-[#ffe500]/50 bg-[#ffe500]/10 px-5 py-4 text-center text-2xl font-extrabold text-[#ffe500]"
+              >
+                <PartyPopper className="h-7 w-7 shrink-0" /> {COPY.cardDraw.finaleTooEarly}
+              </p>
+            )}
+          </div>
+          {standings}
+        </div>
+      );
+      break;
+
+    case "finale_ready":
+      body = (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="space-y-5 rounded-3xl border-2 border-[#ffe500]/50 bg-gradient-to-br from-[#ff0080]/20 via-[#0f1724] to-[#ffe500]/15 p-8 text-center sm:p-12">
+            <PartyPopper className="mx-auto h-16 w-16 text-[#ffe500]" />
+            <h2 className="text-4xl font-black text-[#eef2f8] sm:text-5xl">{COPY.cardDrawHost.finaleReadyTitle}</h2>
+            <p className="text-xl text-[#c9d3e6]">{COPY.cardDrawHost.finaleReadyBody}</p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => act(() => startCardDrawFinale(game.id))}
+              data-testid="card-draw-finale-start"
+              className="mx-auto flex w-full max-w-xl items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#ff0080] to-[#ff7a00] px-8 py-6 text-2xl font-black uppercase tracking-wider text-white shadow-[0_0_40px_rgba(255,0,128,.45)] transition hover:brightness-110 disabled:opacity-50"
+            >
+              <Sparkles className="h-7 w-7" /> {busy ? COPY.cardDrawHost.finaleStarting : COPY.cardDrawHost.finaleStartBtn}
+            </button>
+          </div>
+          {standings}
+        </div>
+      );
+      break;
+
+    case "finale":
+      body = (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div
+            className="relative space-y-4 overflow-hidden rounded-3xl border-2 border-[#ffe500]/60 bg-gradient-to-br from-[#ff0080]/25 via-[#0f1724] to-[#ffe500]/20 p-6 text-center shadow-[0_0_60px_rgba(255,0,128,.25)] sm:p-8"
+            data-testid="card-draw-finale"
+          >
+            <Sparkles className="absolute left-5 top-5 h-7 w-7 animate-pulse text-[#ffe500]" aria-hidden="true" />
+            <Sparkles className="absolute right-6 top-8 h-5 w-5 animate-pulse text-[#ff5aa8]" aria-hidden="true" />
+            <Sparkles className="absolute bottom-1.5 left-3 h-4 w-4 animate-pulse text-[#ff5aa8]" aria-hidden="true" />
+            <Sparkles className="absolute bottom-1.5 right-3 h-4 w-4 animate-pulse text-[#ffe500]" aria-hidden="true" />
+            <div className="space-y-2">
+              <PartyPopper className="mx-auto h-10 w-10 text-[#ffe500]" />
+              <h2 className="bg-gradient-to-r from-[#ffe500] via-[#ff7a00] to-[#ff0080] bg-clip-text text-4xl font-black uppercase tracking-wide text-transparent xl:text-5xl">
+                {COPY.cardDraw.finaleTitle}
+              </h2>
+              <p
+                className="inline-block rounded-full border border-[#ffe500]/50 bg-[#ffe500]/15 px-5 py-2 text-base font-extrabold uppercase tracking-[.12em] text-[#ffe500]"
+                data-testid="card-draw-finale-tagline"
+              >
+                {COPY.cardDraw.finaleTagline}
+              </p>
+            </div>
+            {finaleQuestion && (
+              <p className="break-words text-3xl font-extrabold leading-tight text-[#eef2f8] sm:text-4xl" data-testid="card-draw-finale-question">
+                {finaleQuestion.questionText}
+              </p>
+            )}
+            {finaleImageUrl && (
+              <div className="overflow-hidden rounded-xl border border-[#1b2740] bg-[#0a1019]">
+                <img src={finaleImageUrl} alt="" className="max-h-72 w-full object-contain" />
+              </div>
+            )}
+            {finaleListed && finaleListed.length > 0 && (
+              <ul className="grid gap-2 text-left sm:grid-cols-2">
+                {finaleListed.map((item) => (
+                  <li key={item} className="break-words rounded-xl border border-[#1b2740] bg-[#0a1019] px-4 py-3 text-lg font-semibold text-[#eef2f8]">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-lg text-[#c9d3e6]">{COPY.cardDrawHost.finaleHostNote}</p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={finish}
+              data-testid="card-draw-finale-reveal"
+              className="mx-auto flex w-full max-w-xl items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-[#ff0080] to-[#ff7a00] px-6 py-5 text-xl font-black uppercase tracking-wider text-white shadow-[0_0_40px_rgba(255,0,128,.45)] transition hover:brightness-110 disabled:opacity-50"
+            >
+              <Crown className="h-7 w-7" /> {busy ? COPY.cardDrawHost.finaleRevealing : COPY.cardDrawHost.finaleRevealBtn}
+            </button>
           </div>
           {standings}
         </div>
@@ -552,7 +681,7 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
               onClick={() => roundId !== null && act(() => drawNextCardDrawCard(game.id, roundId))}
               className={PRIMARY_BTN}
             >
-              {COPY.cardDrawHost.drawNextBtn}
+              {finaleIsNext ? COPY.cardDrawHost.finaleContinueBtn : COPY.cardDrawHost.drawNextBtn}
             </button>
           </div>
         </div>
@@ -651,6 +780,13 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
     <div className="space-y-5 animate-in fade-in duration-300 md:pt-6 md:pb-10 lg:pt-0 lg:pb-0" data-card-draw-host-stage={screen.stage}>
       {dialog}
       {awardDialog}
+      {rejoinOpen && (
+        <CardDrawRejoinDialog
+          gameId={game.id}
+          players={(snapshot?.standings ?? []).map((standing) => ({ userId: standing.userId, name: standing.userName }))}
+          onClose={() => setRejoinOpen(false)}
+        />
+      )}
 
       {/* ── Topbar: LIVE badge · title · room code · finish ── */}
       <div className="flex flex-wrap items-center gap-3 border-b border-[#16223a] pb-4">
@@ -666,6 +802,14 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
               {game.accessCode}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setRejoinOpen(true)}
+            data-testid="card-draw-rejoin-open"
+            className="flex items-center gap-1.5 rounded-lg border border-[#1b2740] px-3 py-2 text-xs font-bold text-[#9aa6bc] transition hover:brightness-125"
+          >
+            <LifeBuoy className="h-3.5 w-3.5" /> {COPY.cardDrawRejoin.helpBtn}
+          </button>
           {canFinish && (
             <button
               type="button"

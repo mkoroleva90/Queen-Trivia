@@ -164,7 +164,7 @@ function allKeys(value: unknown, found = new Set<string>()): Set<string> {
 }
 
 /** Everything a phone may ever be sent about a card, and nothing else. */
-const VIEW_KEYS = ["gameId", "revision", "phase", "round"];
+const VIEW_KEYS = ["gameId", "revision", "phase", "round", "finale"];
 const ROUND_KEYS = ["roundId", "roundNumber", "cardNumber", "cardKind", "question", "submittedAnswer", "predictedAnswer", "prediction", "performance", "result"];
 const NEVER_ON_A_PHONE = [
   "correctAnswer", "alternateAnswers", "rubric", "isCorrect", "results", "standings", "submissions",

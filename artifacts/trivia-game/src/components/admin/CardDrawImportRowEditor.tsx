@@ -33,7 +33,8 @@ const iconBtn =
  * (trivia, dare, predict or story), its wording and, for trivia, its answer.
  * A trivia card with choices is multiple choice; with none it is a fill-in.
  * The answer shown is the one read from the file's Accepted answer column,
- * and the host can change it. The mobile twin is
+ * and the host can change it. One card of the deck can be ticked as the
+ * grand finale. The mobile twin is
  * artifacts/mobile/components/admin/CardDrawImportRowEditor.tsx.
  */
 export function CardDrawImportRowEditor({ row, problems, template, onChange }: Props) {
@@ -76,6 +77,14 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
           </p>
           {row.challenge && <p className="break-words text-xs text-[#66728a]">{row.challenge}</p>}
         </div>
+        {row.finale === true && (
+          <span
+            className="shrink-0 rounded-full bg-[#ffe500]/15 px-2.5 py-1 text-xs font-bold text-[#ffe500]"
+            data-testid="card-draw-import-row-finale"
+          >
+            {copy.rowFinale}
+          </span>
+        )}
         <span
           className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
             ready ? "bg-[#19d2ed]/15 text-[#19d2ed]" : "bg-destructive/15 text-destructive"
@@ -107,6 +116,20 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
           })}
         </div>
       </div>
+
+      <label className="flex cursor-pointer items-start gap-2.5">
+        <input
+          type="checkbox"
+          checked={row.finale === true}
+          onChange={(event) => edit({ finale: event.target.checked })}
+          data-testid="card-draw-import-finale"
+          className="mt-0.5 h-4 w-4 shrink-0 accent-[#ffe500]"
+        />
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-white">{copy.finaleLabel}</span>
+          <span className="block text-xs text-[#66728a]">{copy.finaleHelp}</span>
+        </span>
+      </label>
 
       {row.format !== null && (
         <label className="block">

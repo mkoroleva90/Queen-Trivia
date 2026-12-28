@@ -69,6 +69,11 @@ export default function Gate() {
   const [pending, setPending] = useState(false);
   const [codeError, setCodeError] = useState("");
   const [nameError, setNameError] = useState("");
+  // Card Draw: the name typed is already in the game. Only a one-time code
+  // from the host brings that player back; a different name joins as new.
+  const [rejoinNeeded, setRejoinNeeded] = useState(false);
+  const [rejoinCode, setRejoinCode] = useState("");
+  const [rejoinError, setRejoinError] = useState("");
   const { loginUser } = useAuth();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
@@ -199,13 +204,23 @@ export default function Gate() {
       return;
     }
     setNameError("");
+    const typedRejoinCode = rejoinCode.trim();
+    if (rejoinNeeded && !typedRejoinCode) {
+      setRejoinError(COPY.cardDrawRejoin.enterCode);
+      return;
+    }
+    setRejoinError("");
     setPending(true);
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ code: code.trim().toUpperCase(), name: trimmed }),
+        body: JSON.stringify({
+          code: code.trim().toUpperCase(),
+          name: trimmed,
+          ...(rejoinNeeded ? { rejoinCode: typedRejoinCode } : {}),
+        }),
       });
       if (res.status === 401) {
         setStep("code");
@@ -217,6 +232,12 @@ export default function Gate() {
         const errBody = await res.json().catch(() => null) as { error?: string; code?: string } | null;
         if (errBody?.code === "content_filtered" && errBody.error) {
           setNameError(errBody.error);
+        } else if (errBody?.code === "name_in_use") {
+          // Ask for the host's rejoin code. Nothing is joined yet.
+          setRejoinNeeded(true);
+          setRejoinCode("");
+        } else if (errBody?.code === "rejoin_code_invalid") {
+          setRejoinError(COPY.cardDrawRejoin.codeRefused);
         } else {
           toast({ variant: "destructive", title: COPY.join.error.somethingWrong });
         }
@@ -475,7 +496,13 @@ export default function Gate() {
                 <div className="flex flex-col gap-2">
                   <Input
                     value={name}
-                    onChange={(e) => { setName(e.target.value); setNameError(""); }}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setNameError("");
+                      // A different name is a different player: no code is needed.
+                      setRejoinNeeded(false);
+                      setRejoinError("");
+                    }}
                     placeholder={COPY.join.yourName}
                     autoFocus
                     aria-invalid={!!nameError}
@@ -499,8 +526,53 @@ export default function Gate() {
                     </p>
                   )}
                 </div>
-                <Cta type="submit" bg="#ffe500" color="#0a0510" pending={pending} pendingLabel={COPY.join.joining}>
-                  {COPY.join.enterLobby}
+                {rejoinNeeded && (
+                  <div
+                    className="flex flex-col gap-2 rounded-[18px] p-4"
+                    style={{ background: "rgba(255,229,0,.08)", border: "1px solid rgba(255,229,0,.35)" }}
+                    data-testid="rejoin-panel"
+                  >
+                    <p className="font-extrabold" style={{ fontSize: 17, color: "#ffffff" }}>{COPY.cardDrawRejoin.title}</p>
+                    <p style={{ fontSize: 14, fontWeight: 500, color: "#d6cfe6" }}>{COPY.cardDrawRejoin.nameInUse}</p>
+                    <Input
+                      value={rejoinCode}
+                      onChange={(e) => { setRejoinCode(e.target.value); setRejoinError(""); }}
+                      placeholder={COPY.cardDrawRejoin.codePlaceholder}
+                      aria-label={COPY.cardDrawRejoin.codeLabel}
+                      aria-invalid={!!rejoinError}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={12}
+                      data-testid="rejoin-code-input"
+                      className="text-center font-extrabold"
+                      style={{
+                        height: 56,
+                        fontSize: 24,
+                        letterSpacing: ".2em",
+                        background: "rgba(0,0,0,.35)",
+                        border: rejoinError
+                          ? "2px solid rgba(239,68,68,.7)"
+                          : "2px solid rgba(255,255,255,.2)",
+                        borderRadius: 16,
+                        color: "#ffffff",
+                      }}
+                    />
+                    {rejoinError && (
+                      <p className="flex items-center gap-1.5 text-sm" style={{ color: "#f87171" }} data-testid="rejoin-error">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        {rejoinError}
+                      </p>
+                    )}
+                  </div>
+                )}
+                <Cta
+                  type="submit"
+                  bg="#ffe500"
+                  color="#0a0510"
+                  pending={pending}
+                  pendingLabel={rejoinNeeded ? COPY.cardDrawRejoin.rejoining : COPY.join.joining}
+                >
+                  {rejoinNeeded ? COPY.cardDrawRejoin.rejoinBtn : COPY.join.enterLobby}
                 </Cta>
               </form>
             </motion.div>

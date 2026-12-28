@@ -7,8 +7,9 @@
  *   PUT /games/:gameId/card-draw/deck      opt in or out, and number the cards
  *   GET /games/:gameId/card-draw/lobby     room code, cards and who has joined
  *   PUT /games/:gameId/card-draw/featured-player   who prediction cards are about
+ *   POST /games/:gameId/card-draw/players/:userId/rejoin-code   a one-time code for a player who lost their place
  *
- * All five are for the game's own host.
+ * All six are for the game's own host.
  *
  * Card Draw is off unless the server's environment switches it on:
  *   CARD_DRAW_SETUP_ENABLED=true    hosts may opt in and number cards
@@ -28,6 +29,10 @@
  * who joined, picked by participant id in the lobby. The game cannot start
  * without one, and the choice can change between cards, never during one.
  *
+ * One card of the deck may be its grand finale: kept for the end of the
+ * game, shown to everyone and never scored. It is not one of the lobby's
+ * card numbers, and a prediction card there needs no featured player.
+ *
  * Nothing here carries an answer key, a response or a score.
  */
 
@@ -41,6 +46,7 @@ import {
   gameParticipantsTable,
   cardDrawCardsTable,
   cardDrawGamesTable,
+  cardDrawRejoinCodesTable,
 } from "@workspace/db";
 import {
   CardDrawGameParams,
@@ -49,6 +55,8 @@ import {
   CardDrawDeckSchema,
   CardDrawLobbySchema,
   CardDrawAvailabilitySchema,
+  CardDrawRejoinCodeParams,
+  CardDrawRejoinCodeSchema,
   type CardDrawDeck,
   type CardDrawLobby,
 } from "@workspace/api-zod";
@@ -56,6 +64,7 @@ import { COPY } from "@workspace/copy";
 import { requireAdmin } from "../middleware/requireAdmin.ts";
 import { assertGameOwnership } from "../lib/assertGameOwnership.ts";
 import { decodeHtml } from "../lib/decodeHtml.ts";
+import { CARD_DRAW_REJOIN_CODE_TTL_MS, hashRejoinCode, newRejoinCode } from "../lib/cardDrawRejoin.ts";
 import {
   CARD_DRAW_MAX_CARDS,
   CARD_DRAW_MAX_CARD_NUMBER,
@@ -100,13 +109,36 @@ export async function isDeckFrozen(tx: Tx, gameId: number): Promise<boolean> {
   return state?.deckFrozenAt != null;
 }
 
+/**
+ * The question kept for a game's grand finale, or null when its deck has
+ * none. That question is never drawn, answered on a phone or scored, so it
+ * is left out of results and statistics. Null for a game that is not a Card
+ * Draw game.
+ */
+export async function readFinaleQuestionId(gameId: number): Promise<number | null> {
+  const [card] = await db
+    .select({ questionId: cardDrawCardsTable.questionId })
+    .from(cardDrawCardsTable)
+    .innerJoin(gamesTable, eq(gamesTable.id, cardDrawCardsTable.gameId))
+    .where(and(
+      eq(cardDrawCardsTable.gameId, gameId),
+      eq(cardDrawCardsTable.isFinale, true),
+      eq(gamesTable.playMode, "card_draw"),
+    ));
+  return card?.questionId ?? null;
+}
+
 /** The game's question cards, lowest number first. */
-async function readCards(tx: Tx, gameId: number): Promise<Array<{ id: number; cardNumber: number; questionId: number }>> {
+async function readCards(
+  tx: Tx,
+  gameId: number,
+): Promise<Array<{ id: number; cardNumber: number; questionId: number; isFinale: boolean }>> {
   const cards = await tx
     .select({
       id: cardDrawCardsTable.id,
       cardNumber: cardDrawCardsTable.cardNumber,
       questionId: cardDrawCardsTable.questionId,
+      isFinale: cardDrawCardsTable.isFinale,
     })
     .from(cardDrawCardsTable)
     .where(eq(cardDrawCardsTable.gameId, gameId))
@@ -145,6 +177,7 @@ export async function readDeck(
     maxCards: CARD_DRAW_MAX_CARDS,
     maxCardNumber: CARD_DRAW_MAX_CARD_NUMBER,
     cards: cards.map(({ cardNumber, questionId }) => ({ cardNumber, questionId })),
+    finaleCardNumber: cards.find((card) => card.isFinale)?.cardNumber ?? null,
     questions: questions.map((question) => ({
       questionId: question.id,
       questionText: decodeHtml(question.questionText),
@@ -184,6 +217,7 @@ export async function freezeCardDrawDeck(tx: Tx, gameId: number): Promise<CardDr
   const cards = await tx
     .select({
       cardNumber: cardDrawCardsTable.cardNumber,
+      isFinale: cardDrawCardsTable.isFinale,
       questionType: questionsTable.questionType,
       options: questionsTable.options,
     })
@@ -191,7 +225,8 @@ export async function freezeCardDrawDeck(tx: Tx, gameId: number): Promise<CardDr
     .leftJoin(questionsTable, eq(cardDrawCardsTable.questionId, questionsTable.id))
     .where(eq(cardDrawCardsTable.gameId, gameId))
     .orderBy(asc(cardDrawCardsTable.cardNumber));
-  if (cards.length === 0) return refuse(409, "card_draw_deck_empty", COPY.cardDraw.deckEmpty);
+  // The finale card is not drawn, so a deck needs a card besides it.
+  if (cards.every((card) => card.isFinale)) return refuse(409, "card_draw_deck_empty", COPY.cardDraw.deckEmpty);
 
   const unplayable = cards
     .filter((card) => card.questionType === null
@@ -202,7 +237,8 @@ export async function freezeCardDrawDeck(tx: Tx, gameId: number): Promise<CardDr
   }
 
   // A deck with a prediction card is about one of the players who joined.
-  if (cards.some((card) => card.questionType === CARD_DRAW_PREDICTION_TYPE)
+  // The finale is answered aloud and never scored, so it needs nobody.
+  if (cards.some((card) => !card.isFinale && card.questionType === CARD_DRAW_PREDICTION_TYPE)
     && await readFeaturedParticipantId(tx, gameId) === null) {
     return refuse(409, "featured_player_required", COPY.cardDraw.featuredPlayerRequired);
   }
@@ -269,7 +305,12 @@ router.put("/games/:gameId/card-draw/deck", requireAdmin, async (req, res): Prom
   }
   if (!await assertGameOwnership(req, res, gameId)) return;
 
-  const { enabled, cards } = body.data;
+  const { enabled, cards, finaleCardNumber } = body.data;
+  // The finale has to be one of the cards being saved.
+  if (finaleCardNumber != null && !cards.some((card) => card.cardNumber === finaleCardNumber)) {
+    res.status(400).json({ error: COPY.cardDraw.finaleNotInDeck, code: "finale_not_in_deck" });
+    return;
+  }
   const problem = checkCardDrawDeck(cards);
   if (problem) {
     const refusal = problem.reason === "too_many_cards"
@@ -361,6 +402,22 @@ router.put("/games/:gameId/card-draw/deck", requireAdmin, async (req, res): Prom
       );
     }
 
+    // Which card is the grand finale. Left out of the request, the card that
+    // is the finale stays the finale. Otherwise the old choice is cleared
+    // first, so the deck never holds two.
+    if (finaleCardNumber !== undefined) {
+      await tx
+        .update(cardDrawCardsTable)
+        .set({ isFinale: false })
+        .where(and(eq(cardDrawCardsTable.gameId, gameId), eq(cardDrawCardsTable.isFinale, true)));
+      if (finaleCardNumber !== null) {
+        await tx
+          .update(cardDrawCardsTable)
+          .set({ isFinale: true })
+          .where(and(eq(cardDrawCardsTable.gameId, gameId), eq(cardDrawCardsTable.cardNumber, finaleCardNumber)));
+      }
+    }
+
     const playMode = enabled ? "card_draw" as const : "self_paced" as const;
     await tx
       .update(gamesTable)
@@ -400,6 +457,7 @@ async function readLobby(tx: Tx, gameId: number): Promise<CardDrawLobby | null> 
   const cards = await tx
     .select({
       cardNumber: cardDrawCardsTable.cardNumber,
+      isFinale: cardDrawCardsTable.isFinale,
       questionType: questionsTable.questionType,
       options: questionsTable.options,
     })
@@ -433,11 +491,12 @@ async function readLobby(tx: Tx, gameId: number): Promise<CardDrawLobby | null> 
     topic: decodeHtml(game.topic),
     status: game.status,
     accessCode: game.accessCode,
-    cardNumbers: cards.map((card) => card.cardNumber),
-    deckReady: cards.length > 0 && cards.every((card) => card.questionType !== null
+    cardNumbers: cards.filter((card) => !card.isFinale).map((card) => card.cardNumber),
+    finaleCardNumber: cards.find((card) => card.isFinale)?.cardNumber ?? null,
+    deckReady: cards.some((card) => !card.isFinale) && cards.every((card) => card.questionType !== null
       && isPlayableCardDrawQuestion({ questionType: card.questionType, options: card.options })),
     launchAvailable: cardDrawAvailability().launch,
-    needsFeaturedPlayer: cards.some((card) => card.questionType === CARD_DRAW_PREDICTION_TYPE),
+    needsFeaturedPlayer: cards.some((card) => !card.isFinale && card.questionType === CARD_DRAW_PREDICTION_TYPE),
     featuredParticipantId: players.some((player) => player.participantId === featuredParticipantId)
       ? featuredParticipantId
       : null,
@@ -461,6 +520,70 @@ router.get("/games/:gameId/card-draw/lobby", requireAdmin, async (req, res): Pro
     return;
   }
   res.json(lobby);
+});
+
+// ── Rejoin codes ─────────────────────────────────────────────────────────────
+
+/**
+ * The host makes a rejoin code for a player who lost their place. The code
+ * is returned once, here, and only a hash of it is stored. A new code
+ * replaces the player's old one. See lib/cardDrawRejoin.ts.
+ */
+router.post("/games/:gameId/card-draw/players/:userId/rejoin-code", requireAdmin, async (req, res): Promise<void> => {
+  const params = CardDrawRejoinCodeParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const { gameId, userId } = params.data;
+  if (!await assertGameOwnership(req, res, gameId)) return;
+
+  const outcome = await db.transaction(async (tx) => {
+    const [game] = await tx
+      .select({ status: gamesTable.status, playMode: gamesTable.playMode, hostUserId: gamesTable.hostUserId })
+      .from(gamesTable)
+      .where(eq(gamesTable.id, gameId))
+      .for("share");
+    if (!game || game.playMode !== "card_draw") {
+      return refuse(404, "card_draw_not_enabled", COPY.cardDraw.notEnabled);
+    }
+    if (game.status === "completed") return refuse(409, "game_not_live", COPY.cardDrawRejoin.gameOver);
+
+    const [player] = await tx
+      .select({ name: usersTable.name })
+      .from(gameParticipantsTable)
+      .innerJoin(usersTable, eq(gameParticipantsTable.userId, usersTable.id))
+      .where(and(eq(gameParticipantsTable.gameId, gameId), eq(gameParticipantsTable.userId, userId)));
+    if (!player || userId === game.hostUserId) {
+      return refuse(404, "player_not_found", COPY.cardDrawRejoin.playerNotFound);
+    }
+
+    const code = newRejoinCode();
+    const expiresAt = new Date(Date.now() + CARD_DRAW_REJOIN_CODE_TTL_MS);
+    const fresh = { codeHash: hashRejoinCode(gameId, userId, code), expiresAt, failedAttempts: 0, usedAt: null };
+    await tx
+      .insert(cardDrawRejoinCodesTable)
+      .values({ gameId, userId, ...fresh })
+      .onConflictDoUpdate({
+        target: [cardDrawRejoinCodesTable.gameId, cardDrawRejoinCodesTable.userId],
+        set: { ...fresh, createdAt: sql`now()` },
+      });
+    return CardDrawRejoinCodeSchema.parse({
+      gameId,
+      userId,
+      name: decodeHtml(player.name),
+      code,
+      expiresAt: expiresAt.toISOString(),
+    });
+  });
+
+  if (isCardDrawSetupRefusal(outcome)) {
+    res.status(outcome.status).json({ error: outcome.error, code: outcome.code, ...outcome.extra });
+    return;
+  }
+  // The code must not be kept by anything between here and the host's screen.
+  res.setHeader("Cache-Control", "no-store");
+  res.status(201).json(outcome);
 });
 
 // ── The featured player ──────────────────────────────────────────────────────

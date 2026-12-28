@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CardDrawPhase } from './cardDrawPhase';
+import type { CardDrawPlayerFinale } from './cardDrawPlayerFinale';
 import type { CardDrawPlayerRound } from './cardDrawPlayerRound';
 
 /**
@@ -16,4 +17,5 @@ export interface CardDrawPlayerView {
   revision: number;
   phase: CardDrawPhase;
   round: CardDrawPlayerRound | null;
+  finale: CardDrawPlayerFinale | null;
 }

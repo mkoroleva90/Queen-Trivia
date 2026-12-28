@@ -400,10 +400,22 @@ router.get("/games/:gameId/questions", requireAuth, async (req, res): Promise<vo
     // Players receive every question of an active or completed game — play is
     // self-paced, so nothing is held back for a host release. Waiting games
     // still expose nothing.
+    // A Card Draw deck's grand finale is answered aloud and never scored, so
+    // it has no place in a review of the game: a player never gets it here,
+    // and the host gets it only while the game can still be edited or played.
+    const [finaleCard] = (!isAdmin || game.status === "completed") && game.playMode === "card_draw"
+        ? await db
+            .select({ questionId: cardDrawCardsTable.questionId })
+            .from(cardDrawCardsTable)
+            .where(and(
+                eq(cardDrawCardsTable.gameId, params.data.gameId),
+                eq(cardDrawCardsTable.isFinale, true),
+            ))
+        : [];
     const visibleQuestions = isAdmin
-        ? decoded
+        ? decoded.filter((question) => question.id !== finaleCard?.questionId)
         : (game.status === "completed" || game.status === "active") && !cardDrawLive
-            ? playerSafeQuestions
+            ? playerSafeQuestions.filter((question) => question.id !== finaleCard?.questionId)
             : [];
     const response = (isAdmin && !cardDrawLive) || game.status === "completed"
         ? visibleQuestions

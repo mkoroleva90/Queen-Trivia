@@ -581,6 +581,17 @@ export const COPY = {
     performancePoints: (points: number) => `${points} ${points === 1 ? 'point' : 'points'}`,
     /** What is recorded as the answer of the player who performed a dare or story card. */
     performedAnswer: 'Performed',
+    // ── The grand finale: one unscored card kept for the end ──
+    /** Heading of the finale on every screen. */
+    finaleTitle:     'Grand Finale',
+    /** Under the heading, on the host screen and every phone. */
+    finaleTagline:   'Everyone answers • No points',
+    /** The finale card was opened before every other card had been played. Its question is not shown. */
+    finaleTooEarly:  'Save this one for the grand finale!',
+    /** The host tried to start a finale in a game whose deck has none. */
+    finaleMissing:   'This deck has no grand finale card.',
+    /** The card named as the finale is not one of the deck's cards. */
+    finaleNotInDeck: 'The grand finale has to be one of the cards in the deck.',
   },
 
   /**
@@ -694,6 +705,16 @@ export const COPY = {
     startNeedsFeatured: 'Choose the featured player before starting.',
     /** The choice could not be saved, and the server gave no reason. */
     featuredFailed:  "Couldn't set the featured player. Please try again.",
+    // ── The grand finale card ──
+    /** Above the card list in the editor. */
+    finaleNote:      'One card can be the grand finale: everyone answers it out loud at the end, for no points. It is not drawn with the other cards.',
+    /** The button on a question's row that makes its card the finale, and its tag once it is. */
+    finaleBtn:       'Grand finale',
+    /** Accessible names of that button. `n` is the question's place in the list. */
+    finaleSetLabel:  (n: number) => `Make question ${n} the grand finale`,
+    finaleUnsetLabel: (n: number) => `Question ${n} is the grand finale. Tap to make it a regular card.`,
+    /** Under the saved numbers and in the lobby. `label` is the number as printed, e.g. "18". */
+    finaleCard:      (label: string) => `Grand finale: card ${label}`,
   },
 
   /**
@@ -754,6 +775,13 @@ export const COPY = {
     /** How many cards there are of each type, e.g. "5 Trivia · 5 Predict · 2 Dare · 3 Story". */
     summaryKinds:    (counts: { trivia: number; predict: number; dare: number; story: number }) =>
                        `${counts.trivia} Trivia · ${counts.predict} Predict · ${counts.dare} Dare · ${counts.story} Story`,
+    /** The deck's grand finale card, under the counts. `label` is its number as printed, e.g. "18". */
+    summaryFinale:   (label: string) => `Grand finale: card ${label} • Everyone answers • No points`,
+    /** The tick box on a card that makes it the grand finale. */
+    finaleLabel:     'Grand finale card',
+    finaleHelp:      'Kept for the end of the game. Everyone answers out loud and nobody scores. A deck can have one.',
+    /** Tag on the card that is the grand finale. */
+    rowFinale:       'Grand finale',
     /** Numbers no card has: skipped, which is fine. `labels` is e.g. "06, 17". */
     missingNumbers:  (labels: string) => `Numbers not in this deck: ${labels}`,
     /** Numbers more than one card has. */
@@ -828,6 +856,7 @@ export const COPY = {
       correct_choice_missing:  () => 'Mark the correct choice. The accepted answer has to be one of the choices.',
       accepted_answer_missing: () => 'Type the accepted answer.',
       aliases_too_many:        (info: { maxAliases: number }) => `Use up to ${info.maxAliases} other spellings.`,
+      finale_duplicate:        () => 'Only one card can be the grand finale. Untick the others.',
     },
     // ── Actions ──
     /** Goes back to step 1. */
@@ -938,6 +967,12 @@ export const COPY = {
     /** Once the host has awarded the card: who performed it. */
     performedBy:     (name: string) => `${name} drew this card.`,
     performedByYou:  'You drew this card.',
+    // ── The grand finale ──
+    /** Every regular card is done and the host has not started the finale yet. */
+    finaleSoonTitle: 'Every card has been played',
+    finaleSoonBody:  'Scores are locked. The grand finale is next.',
+    /** Under the finale question: nothing to do on the phone. */
+    finaleBody:      'Answer out loud. Nothing to send from your phone.',
   },
 
   /**
@@ -1072,6 +1107,71 @@ export const COPY = {
     performedTag:    'Drew this card',
     /** On the results board, in the answer column of everyone else. */
     notPerformedMark: '—',
+    // ── The grand finale ──
+    /** The finale card's place on the number grid. `label` is two digits, e.g. "18". */
+    finaleCardLabel: (label: string) => `Card ${label}, the grand finale`,
+    /** Small tag on that number. */
+    finaleTag:       'Finale',
+    /** Replaces "Draw next" on the last regular card when the deck has a finale. */
+    finaleContinueBtn: 'Continue to the grand finale',
+    /** Every regular card has been played and put away. */
+    finaleReadyTitle: 'Every card has been played',
+    finaleReadyBody: 'Scores are locked. Start the grand finale when everyone is ready.',
+    /** Above the standings once scores are locked. */
+    scoresLocked:    'Scores are locked',
+    finaleStartBtn:  'Start Grand Finale',
+    finaleStarting:  'Starting…',
+    /** The finale could not be started, and the server gave no reason. */
+    finaleStartFailed: "Couldn't start the grand finale. Please try again.",
+    /** Under the finale question on the host screen. */
+    finaleHostNote:  'Everyone answers out loud, the host too. Nothing is scored.',
+    finaleRevealBtn: 'Reveal Final Standings',
+    finaleRevealing: 'Revealing…',
+  },
+
+  /**
+   * Coming back to a Card Draw game as the same player — the join screens on
+   * web and mobile, the host's lobby and live screen on both, and the
+   * server's refusals. A name alone never brings a player back: it takes a
+   * code that only the host can make.
+   * Wording must be identical on both platforms — always read these keys.
+   */
+  cardDrawRejoin: {
+    // ── Server refusals ──
+    /** Someone typed a name a player of this game already has, with no code. */
+    nameInUse:       'That name is already in this game. If it is you, ask the host for a rejoin code. If not, go back and choose a different name.',
+    /** The code was wrong, already used, too old, or tried too many times. */
+    codeRefused:     "That rejoin code didn't work. Ask the host for a new one.",
+    gameOver:        'This game is over.',
+    playerNotFound:  "That player isn't in this game.",
+    // ── The join screen ──
+    /** Heading once a taken name was typed. */
+    title:           'Already in this game?',
+    /** Label and placeholder of the code field. */
+    codeLabel:       'Rejoin code',
+    codePlaceholder: '6-digit code',
+    /** Sends the name and the code. */
+    rejoinBtn:       'Rejoin',
+    rejoining:       'Rejoining…',
+    /** Nothing typed in the code field. */
+    enterCode:       'Enter the rejoin code from the host.',
+    // ── The host's screen ──
+    /** Opens the list of players. */
+    helpBtn:         'Player lost their place?',
+    dialogTitle:     'Let a player back in',
+    dialogBody:      'Choose the player. On their phone they open the join page, type the same name, and enter the code shown here.',
+    /** Accessible name of a player's button. */
+    makeCodeLabel:   (name: string) => `Make a rejoin code for ${name}`,
+    /** Above the code. */
+    codeFor:         (name: string) => `Rejoin code for ${name}`,
+    codeNote:        'Works once, for 10 minutes. Tell only that player.',
+    /** Goes back to the list of players. */
+    anotherBtn:      'Choose another player',
+    closeBtn:        'Done',
+    making:          'Making a code…',
+    /** The code could not be made, and the server gave no reason. */
+    failed:          "Couldn't make a rejoin code. Please try again.",
+    noPlayers:       'Nobody has joined yet.',
   },
 
   /**

@@ -645,7 +645,7 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
     ] as const) {
       const text = JSON.stringify(view);
       for (const secret of others) assert.equal(text.includes(secret), false, `player view must not contain "${secret}"`);
-      assert.deepEqual(Object.keys(view).sort(), ["gameId", "phase", "revision", "round"]);
+      assert.deepEqual(Object.keys(view).sort(), ["finale", "gameId", "phase", "revision", "round"]);
       assert.deepEqual(
         Object.keys(view.round).sort(),
         ["cardKind", "cardNumber", "performance", "predictedAnswer", "prediction", "question", "result", "roundId", "roundNumber", "submittedAnswer"],

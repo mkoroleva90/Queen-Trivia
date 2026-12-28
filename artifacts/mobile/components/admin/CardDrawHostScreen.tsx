@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, useWindowDimensio
 import { useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { COPY } from '@workspace/copy';
 import { getListGamesQueryKey, type CardDrawHostView, type Game } from '@workspace/api-client-react';
 import {
@@ -22,6 +23,7 @@ import { Text } from '@/components/ThemedText';
 import { useCardDrawHostSync } from '@/hooks/useCardDrawSync';
 import { FittedImage, getSafeImageUrl } from '@/app/game/[id]';
 import { CardDrawPredictionSummary } from '@/components/admin/CardDrawPredictionSummary';
+import { CardDrawRejoinDialog } from '@/components/admin/CardDrawRejoinDialog';
 import {
   awardCardDrawRound,
   drawNextCardDrawCard,
@@ -29,6 +31,7 @@ import {
   lockCardDrawRound,
   openCardDrawCard,
   revealCardDrawRound,
+  startCardDrawFinale,
 } from '@/lib/cardDrawHostApi';
 
 type Props = {
@@ -51,6 +54,12 @@ type Props = {
  * it, taps a score from 1 to 5 (or Pass, for 0 points) and confirms the
  * player and the score before it is saved. Saving reveals the card, and the
  * award is shown above the board.
+ * A deck may keep one card for a grand finale. It sits apart on the number
+ * grid and says to save it for later if it is tapped early. Once every other
+ * card has been played the scores are locked and the host starts the finale:
+ * its question goes on every screen, everyone answers aloud, nothing is
+ * scored, and the host reveals the final standings.
+ * A player who lost their place gets a one-time rejoin code from here.
  * The web twin is artifacts/trivia-game/src/components/admin/CardDrawHostScreen.tsx.
  */
 export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
@@ -87,6 +96,10 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
   const [performerId, setPerformerId] = useState<number | null>(null);
   // The score the host tapped for that player, waiting to be confirmed. Nothing is saved until then.
   const [pendingPoints, setPendingPoints] = useState<CardDrawPerformancePoints | null>(null);
+  // The finale card was tapped before its time: say so, and show nothing of the card.
+  const [finaleNotice, setFinaleNotice] = useState(false);
+  // The list of players to make a rejoin code for.
+  const [rejoinOpen, setRejoinOpen] = useState(false);
   // Only say "reconnecting" once there has been a connection to lose.
   const wasConnected = useRef(false);
   if (connected) wasConnected.current = true;
@@ -96,6 +109,7 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
     setConfirm(null);
     setPerformerId(null);
     setPendingPoints(null);
+    setFinaleNotice(false);
   }, [roundId, screen.stage]);
 
   const failed = (err: unknown) => {
@@ -161,7 +175,16 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
         : null;
 
   const cardLabel = screen.cardNumber === null ? '' : formatCardNumber(screen.cardNumber);
-  const canFinish = screen.stage === 'draw' || screen.stage === 'revealed';
+  // Once the finale is on screen, its own button ends the game.
+  const canFinish = screen.stage === 'draw' || screen.stage === 'revealed' || screen.stage === 'finale_ready';
+  const finaleNumber = screen.finaleCardNumber;
+  const finaleLabel = finaleNumber === null ? '' : formatCardNumber(finaleNumber);
+  // The last regular card is on the board and a finale is waiting.
+  const finaleIsNext = finaleNumber !== null && screen.unplayedCards === 0;
+  const finaleQuestion = snapshot?.finale?.question ?? null;
+  const finaleImageUrl = getSafeImageUrl(finaleQuestion?.imageUrl);
+  const finaleListed = (finaleQuestion?.options as { choices?: string[] } | null | undefined)?.choices;
+  const finaleLocked = screen.stage === 'finale_ready' || screen.stage === 'finale';
   const imageUrl = getSafeImageUrl(round?.question?.imageUrl);
   const options = round?.question?.options as { choices?: string[] } | null | undefined;
   const listed = options?.choices;
@@ -189,7 +212,8 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
       })
       .finally(() => setBusy(false));
   };
-  const columns = cardDrawGridColumns(screen.cards.length);
+  // The finale card has its own place on the grid, after the regular cards.
+  const columns = cardDrawGridColumns(screen.cards.length + (finaleNumber === null ? 0 : 1));
   // The fewer numbers on a row, the larger each one is drawn; smaller again on a phone.
   const gridWidth = (wide && (snapshot?.standings.length ?? 0) > 0 ? width - 316 : width) - 72;
   const numberSize = Math.round(Math.max(24, Math.min(72, (gridWidth / columns - 12) * 0.42)));
@@ -260,7 +284,12 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
   // ── Totals, as they stood after the last reveal ──
   const standings = snapshot && snapshot.standings.length > 0 && (
     <View style={[s.panel, wide ? { width: 300 } : null]}>
-      <Text style={s.heading}>{COPY.cardDrawHost.standingsTitle}</Text>
+      <View style={s.headingRow}>
+        {finaleLocked && <Ionicons name="lock-closed" size={13} color="#66728a" />}
+        <Text style={s.heading} testID="card-draw-standings-title">
+          {finaleLocked ? COPY.cardDrawHost.scoresLocked : COPY.cardDrawHost.standingsTitle}
+        </Text>
+      </View>
       {snapshot.standings.map((standing) => (
         <View key={standing.userId} style={s.standingRow}>
           <Text style={s.standingRank}>{standing.rank}</Text>
@@ -292,6 +321,15 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
           <Text style={s.code} selectable>{game.accessCode}</Text>
         </View>
       )}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setRejoinOpen(true)}
+        testID="card-draw-rejoin-open"
+        style={s.rejoinBtn}
+      >
+        <Ionicons name="help-buoy-outline" size={14} color="#9aa6bc" />
+        <Text style={s.rejoinBtnText}>{COPY.cardDrawRejoin.helpBtn}</Text>
+      </Pressable>
       {canFinish && (
         <Pressable
           accessibilityRole="button"
@@ -345,8 +383,117 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
                   </View>
                 );
               })}
+              {finaleNumber !== null && (
+                <View style={{ width: `${100 / columns}%`, padding: 6 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={COPY.cardDrawHost.finaleCardLabel(finaleLabel)}
+                    disabled={busy}
+                    onPress={() => setFinaleNotice(true)}
+                    testID="card-draw-finale-tile"
+                    style={[s.tile, s.tileFinale, busy ? { opacity: 0.6 } : null]}
+                  >
+                    <Text style={[s.tileNumber, { fontSize: numberSize, color: '#ffe500' }]}>{finaleLabel}</Text>
+                    <View style={s.tileFinaleTagRow}>
+                      <Ionicons name="sparkles" size={10} color="#ffe500" />
+                      <Text style={[s.tileTag, { marginTop: 0, color: '#ffe500' }]}>{COPY.cardDrawHost.finaleTag}</Text>
+                    </View>
+                  </Pressable>
+                </View>
+              )}
             </View>
+            {finaleNotice && (
+              <View style={s.finaleEarly} accessibilityLiveRegion="polite" testID="card-draw-finale-early">
+                <Ionicons name="sparkles" size={24} color="#ffe500" />
+                <Text style={s.finaleEarlyText}>{COPY.cardDraw.finaleTooEarly}</Text>
+              </View>
+            )}
           </View>
+          {standings}
+        </View>
+      );
+      break;
+
+    case 'finale_ready':
+      body = (
+        <View style={[s.columns, wide ? s.row : null]}>
+          <LinearGradient
+            colors={['rgba(255,0,128,.24)', '#0f1724', 'rgba(255,229,0,.18)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[s.finalePanel, wide ? s.grow : null]}
+          >
+            <Ionicons name="sparkles" size={56} color="#ffe500" />
+            <Text style={s.finaleReadyTitle}>{COPY.cardDrawHost.finaleReadyTitle}</Text>
+            <Text style={s.finaleReadyBody}>{COPY.cardDrawHost.finaleReadyBody}</Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => act(() => startCardDrawFinale(game.id))}
+              testID="card-draw-finale-start"
+              style={[s.finaleBtnWrap, { opacity: busy ? 0.5 : 1 }]}
+            >
+              <LinearGradient colors={['#ff0080', '#ff7a00']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.finaleBtn}>
+                <Ionicons name="sparkles" size={24} color="#ffffff" />
+                <Text style={s.finaleBtnText}>
+                  {busy ? COPY.cardDrawHost.finaleStarting : COPY.cardDrawHost.finaleStartBtn}
+                </Text>
+              </LinearGradient>
+            </Pressable>
+          </LinearGradient>
+          {standings}
+        </View>
+      );
+      break;
+
+    case 'finale':
+      body = (
+        <View style={[s.columns, wide ? s.row : null]}>
+          <LinearGradient
+            colors={['rgba(255,0,128,.28)', '#0f1724', 'rgba(255,229,0,.22)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[s.finalePanel, wide ? s.grow : null]}
+            testID="card-draw-finale"
+          >
+            <View style={s.finaleSparkRow}>
+              <Ionicons name="sparkles" size={26} color="#ffe500" />
+              <Ionicons name="sparkles" size={40} color="#ff5aa8" />
+              <Ionicons name="sparkles" size={26} color="#ffe500" />
+            </View>
+            <Text style={s.finaleTitle}>{COPY.cardDraw.finaleTitle}</Text>
+            <View style={s.finaleTagline}>
+              <Text style={s.finaleTaglineText} testID="card-draw-finale-tagline">{COPY.cardDraw.finaleTagline}</Text>
+            </View>
+            {finaleQuestion && (
+              <Text style={s.finaleQuestion} testID="card-draw-finale-question">{finaleQuestion.questionText}</Text>
+            )}
+            {finaleImageUrl && <FittedImage uri={finaleImageUrl} style={{ borderRadius: 12 }} />}
+            {finaleListed && finaleListed.length > 0 && (
+              <View style={[s.choices, { alignSelf: 'stretch' }]}>
+                {finaleListed.map((item) => (
+                  <View key={item} style={s.choice}>
+                    <Text style={s.choiceText}>{item}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+            <Text style={s.finaleReadyBody}>{COPY.cardDrawHost.finaleHostNote}</Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={finish}
+              testID="card-draw-finale-reveal"
+              style={[s.finaleBtnWrap, { opacity: busy ? 0.5 : 1 }]}
+            >
+              <LinearGradient colors={['#ff0080', '#ff7a00']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.finaleBtn}>
+                <Ionicons name="trophy" size={24} color="#ffffff" />
+                <Text style={s.finaleBtnText}>
+                  {busy ? COPY.cardDrawHost.finaleRevealing : COPY.cardDrawHost.finaleRevealBtn}
+                </Text>
+              </LinearGradient>
+            </Pressable>
+          </LinearGradient>
           {standings}
         </View>
       );
@@ -540,7 +687,7 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
               {!prediction && !performance && <Text style={s.note}>{COPY.cardDrawHost.keyNote}</Text>}
             </View>
             {primary(
-              COPY.cardDrawHost.drawNextBtn,
+              finaleIsNext ? COPY.cardDrawHost.finaleContinueBtn : COPY.cardDrawHost.drawNextBtn,
               () => { if (roundId !== null) act(() => drawNextCardDrawCard(game.id, roundId)); },
               roundId === null,
             )}
@@ -632,6 +779,14 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
         </View>
       )}
 
+      {rejoinOpen && (
+        <CardDrawRejoinDialog
+          gameId={game.id}
+          players={(snapshot?.standings ?? []).map((standing) => ({ userId: standing.userId, name: standing.userName }))}
+          onClose={() => setRejoinOpen(false)}
+        />
+      )}
+
       {asking && (
         <View style={s.overlay}>
           <View style={s.dialog} accessibilityViewIsModal accessibilityRole="alert">
@@ -685,6 +840,11 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(255,107,107,.1)', borderColor: 'rgba(255,107,107,.3)',
   },
   finishBtnText: { fontSize: 12, fontWeight: '700', color: '#ff6b6b' },
+  rejoinBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 8, borderWidth: 1,
+    paddingHorizontal: 12, paddingVertical: 8, borderColor: '#1b2740',
+  },
+  rejoinBtnText: { fontSize: 12, fontWeight: '700', color: '#9aa6bc' },
   content: { padding: 16, gap: 16 },
   columns: { gap: 16 },
   row: { flexDirection: 'row', alignItems: 'flex-start' },
@@ -693,6 +853,7 @@ const s = StyleSheet.create({
   panel: { borderRadius: 16, borderWidth: 1, padding: 20, gap: 12, backgroundColor: '#0f1724', borderColor: '#1b2740' },
   title: { fontSize: 28, fontWeight: '800', color: '#eef2f8', fontFamily: 'Manrope_800ExtraBold' },
   heading: { fontSize: 12, fontWeight: '700', letterSpacing: 2.4, textTransform: 'uppercase', color: '#66728a' },
+  headingRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   muted: { fontSize: 15, lineHeight: 21, color: '#9aa6bc' },
   note: { fontSize: 12, color: '#66728a' },
   loading: { alignItems: 'center', gap: 10, paddingVertical: 96 },
@@ -702,6 +863,37 @@ const s = StyleSheet.create({
   tilePlayed: { borderWidth: 1, borderColor: '#1b2740', backgroundColor: '#0a1019' },
   tileNumber: { fontWeight: '900', color: '#ffffff', fontVariant: ['tabular-nums'], fontFamily: 'Manrope_800ExtraBold' },
   tileNumberPlayed: { color: '#3b475c', textDecorationLine: 'line-through' },
+  tileFinale: { borderWidth: 2, borderStyle: 'dashed', borderColor: 'rgba(255,229,0,.6)', backgroundColor: 'rgba(255,229,0,.1)' },
+  tileFinaleTagRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  finaleEarly: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, borderRadius: 16, borderWidth: 2,
+    paddingHorizontal: 20, paddingVertical: 16, backgroundColor: 'rgba(255,229,0,.1)', borderColor: 'rgba(255,229,0,.5)',
+  },
+  finaleEarlyText: { flexShrink: 1, fontSize: 22, lineHeight: 28, fontWeight: '800', textAlign: 'center', color: '#ffe500' },
+  finalePanel: {
+    borderRadius: 24, borderWidth: 2, padding: 28, gap: 18, alignItems: 'center',
+    borderColor: 'rgba(255,229,0,.6)', overflow: 'hidden',
+  },
+  finaleSparkRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  finaleTitle: {
+    fontSize: 44, lineHeight: 52, fontWeight: '900', letterSpacing: 2, textTransform: 'uppercase', textAlign: 'center',
+    color: '#ffe500', fontFamily: 'Manrope_800ExtraBold',
+  },
+  finaleTagline: {
+    borderRadius: 999, borderWidth: 1, paddingHorizontal: 20, paddingVertical: 8,
+    backgroundColor: 'rgba(255,229,0,.15)', borderColor: 'rgba(255,229,0,.5)',
+  },
+  finaleTaglineText: { fontSize: 16, fontWeight: '800', letterSpacing: 1.6, textTransform: 'uppercase', textAlign: 'center', color: '#ffe500' },
+  finaleQuestion: {
+    fontSize: 34, lineHeight: 42, fontWeight: '800', textAlign: 'center', color: '#eef2f8', fontFamily: 'Manrope_800ExtraBold',
+  },
+  finaleReadyTitle: {
+    fontSize: 36, lineHeight: 44, fontWeight: '900', textAlign: 'center', color: '#eef2f8', fontFamily: 'Manrope_800ExtraBold',
+  },
+  finaleReadyBody: { fontSize: 18, lineHeight: 26, textAlign: 'center', color: '#c9d3e6' },
+  finaleBtnWrap: { alignSelf: 'center', width: '100%', maxWidth: 576, borderRadius: 16, overflow: 'hidden' },
+  finaleBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28, paddingVertical: 22 },
+  finaleBtnText: { fontSize: 22, fontWeight: '900', letterSpacing: 1.4, textTransform: 'uppercase', color: '#ffffff' },
   tileTag: { marginTop: 2, fontSize: 10, fontWeight: '700', letterSpacing: 1.8, textTransform: 'uppercase', color: '#3b475c' },
   cardChip: {
     alignSelf: 'flex-start', borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 8,

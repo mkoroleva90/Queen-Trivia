@@ -4,7 +4,7 @@
  * host's view of the game as it now stands. The web twin is
  * artifacts/trivia-game/src/lib/cardDrawHostApi.ts — keep the two in step.
  */
-import { customFetch, type CardDrawHostView } from '@workspace/api-client-react';
+import { customFetch, type CardDrawHostView, type CardDrawRejoinCode } from '@workspace/api-client-react';
 import type { CardDrawPerformancePoints } from '@workspace/card-draw-sync';
 import * as storage from '@/lib/storage';
 import { ADMIN_TOKEN_KEY } from '@/context/AdminAuthContext';
@@ -69,4 +69,21 @@ export function drawNextCardDrawCard(gameId: number, roundId: number): Promise<C
  */
 export async function finishCardDrawGame(gameId: number, confirmEarlyFinish: boolean): Promise<void> {
   await post<unknown>(`/api/games/${gameId}/card-draw/finish`, { confirmEarlyFinish });
+}
+
+/**
+ * Start the grand finale: the deck's one unscored card, shown to everyone.
+ * Refused until every other card has been played and put away. Safe to send
+ * twice.
+ */
+export function startCardDrawFinale(gameId: number): Promise<CardDrawHostView> {
+  return post<CardDrawHostView>(`/api/games/${gameId}/card-draw/finale`);
+}
+
+/**
+ * Make a one-time rejoin code for a player who lost their place. The code is
+ * returned once and is only ever shown on the host's screen.
+ */
+export function makeCardDrawRejoinCode(gameId: number, userId: number): Promise<CardDrawRejoinCode> {
+  return post<CardDrawRejoinCode>(`/api/games/${gameId}/card-draw/players/${userId}/rejoin-code`);
 }

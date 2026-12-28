@@ -31,7 +31,8 @@ type Props = {
  * (trivia, dare, predict or story), its wording and, for trivia, its answer.
  * A trivia card with choices is multiple choice; with none it is a fill-in.
  * The answer shown is the one read from the file's Accepted answer column,
- * and the host can change it. The web twin is
+ * and the host can change it. One card of the deck can be ticked as the
+ * grand finale. The web twin is
  * artifacts/trivia-game/src/components/admin/CardDrawImportRowEditor.tsx.
  */
 export function CardDrawImportRowEditor({ row, problems, template, onChange }: Props) {
@@ -73,6 +74,11 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
           </Text>
           {row.challenge !== '' && <Text style={s.challenge}>{row.challenge}</Text>}
         </View>
+        {row.finale === true && (
+          <View style={[s.tag, s.tagFinale]} testID={`card-draw-import-row-${tag}-finale`}>
+            <Text style={[s.tagText, { color: '#ffe500' }]}>{copy.rowFinale}</Text>
+          </View>
+        )}
         <View style={[s.tag, ready ? s.tagReady : s.tagNeeds]} testID={`card-draw-import-row-${tag}-${ready ? 'ready' : 'needs'}`}>
           <Text style={[s.tagText, { color: ready ? '#19d2ed' : '#ef4444' }]}>{ready ? copy.rowReady : copy.rowNeeds}</Text>
         </View>
@@ -97,6 +103,25 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
           })}
         </View>
       </View>
+
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: row.finale === true }}
+        accessibilityLabel={copy.finaleLabel}
+        onPress={() => edit({ finale: row.finale !== true })}
+        testID={`card-draw-import-finale-${tag}`}
+        style={s.finaleRow}
+      >
+        <Ionicons
+          name={row.finale === true ? 'checkbox' : 'square-outline'}
+          size={20}
+          color={row.finale === true ? '#ffe500' : '#66728a'}
+        />
+        <View style={s.finaleText}>
+          <Text style={s.finaleLabel}>{copy.finaleLabel}</Text>
+          <Text style={s.finaleHelp}>{copy.finaleHelp}</Text>
+        </View>
+      </Pressable>
 
       {row.format !== null && (
         <View>
@@ -252,6 +277,11 @@ const s = StyleSheet.create({
   tag: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   tagReady: { backgroundColor: 'rgba(25,210,237,0.15)' },
   tagNeeds: { backgroundColor: 'rgba(239,68,68,0.15)' },
+  tagFinale: { backgroundColor: 'rgba(255,229,0,0.15)' },
+  finaleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  finaleText: { flex: 1, minWidth: 0, gap: 2 },
+  finaleLabel: { fontSize: 14, fontFamily: 'Manrope_600SemiBold', color: '#ffffff' },
+  finaleHelp: { fontSize: 12, lineHeight: 16, color: '#66728a' },
   tagText: { fontSize: 12, fontFamily: 'Manrope_700Bold' },
   label: {
     fontSize: 12,

@@ -787,6 +787,14 @@ export interface CardDrawPlayerRound {
 }
 
 /**
+ * The grand finale as a player sees it. One unscored card that everyone answers aloud once every regular card has been played. The question is null until the host starts the finale.
+ */
+export interface CardDrawPlayerFinale {
+  started: boolean;
+  question: CardDrawQuestion | null;
+}
+
+/**
  * A player's view of a Card Draw game. Identical in shape before and after the reveal; the round's result is null until the host reveals the card.
  */
 export interface CardDrawPlayerView {
@@ -794,6 +802,7 @@ export interface CardDrawPlayerView {
   revision: number;
   phase: CardDrawPhase;
   round: CardDrawPlayerRound | null;
+  finale: CardDrawPlayerFinale | null;
 }
 
 /**
@@ -909,6 +918,17 @@ export interface CardDrawHostRound {
 }
 
 /**
+ * The deck's grand finale card on the host screen. It is never drawn or scored and is not one of the view's cards. ready once every regular card has been played and none is in play. The question is null until the host starts the finale.
+ */
+export interface CardDrawHostFinale {
+  cardNumber: number;
+  ready: boolean;
+  /** @nullable */
+  startedAt: string | null;
+  question: CardDrawQuestion | null;
+}
+
+/**
  * The host screen's view of a Card Draw game. Standings change only when a round is revealed.
  */
 export interface CardDrawHostView {
@@ -920,6 +940,7 @@ export interface CardDrawHostView {
   cards: CardDrawHostCard[];
   round: CardDrawHostRound | null;
   standings: CardDrawHostStanding[];
+  finale: CardDrawHostFinale | null;
 }
 
 /**
@@ -958,6 +979,8 @@ export interface CardDrawDeck {
   maxCards: number;
   maxCardNumber: number;
   cards: CardDrawDeckCard[];
+  /** @nullable */
+  finaleCardNumber: number | null;
   questions: CardDrawDeckQuestion[];
 }
 
@@ -967,6 +990,8 @@ export interface CardDrawDeck {
 export interface CardDrawDeckInput {
   enabled: boolean;
   cards: CardDrawDeckCard[];
+  /** @nullable */
+  finaleCardNumber?: number | null;
 }
 
 export type CardDrawImportCardInputFormat = typeof CardDrawImportCardInputFormat[keyof typeof CardDrawImportCardInputFormat];
@@ -989,6 +1014,7 @@ export interface CardDrawImportCardInput {
   choices: string[];
   acceptedAnswer: string;
   aliases: string[];
+  finale?: boolean;
 }
 
 /**
@@ -1015,6 +1041,17 @@ export const CardDrawLobbyStatus = {
 } as const;
 
 /**
+ * A one-time code the host makes for a player who lost their place in a Card Draw game. Shown once, to the host only.
+ */
+export interface CardDrawRejoinCode {
+  gameId: number;
+  userId: number;
+  name: string;
+  code: string;
+  expiresAt: string;
+}
+
+/**
  * The host's lobby for a Card Draw game. Who has joined, and nothing about answers.
  */
 export interface CardDrawLobby {
@@ -1024,6 +1061,8 @@ export interface CardDrawLobby {
   /** @nullable */
   accessCode: string | null;
   cardNumbers: number[];
+  /** @nullable */
+  finaleCardNumber: number | null;
   deckReady: boolean;
   launchAvailable: boolean;
   needsFeaturedPlayer: boolean;

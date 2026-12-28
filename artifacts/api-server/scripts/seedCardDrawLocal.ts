@@ -1,6 +1,7 @@
 /**
- * Local test setup for Card Draw: adds one draft Card Draw game with the
- * fictional cards 02, 07 and 15 to a local database.
+ * Local test setup for Card Draw: adds one draft Card Draw game with six
+ * fictional cards and an unscored grand finale on card 18 to a local
+ * database.
  *
  *   DATABASE_URL=postgresql://…@localhost/… \
  *     pnpm --filter @workspace/api-server run seed:card-draw-local -- --host-email you@example.test
@@ -22,7 +23,7 @@ import { randomInt } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import bcrypt from "bcryptjs";
-import { LOCAL_DECK, LOCAL_DECK_TOPIC } from "./cardDrawLocalDeck.ts";
+import { LOCAL_DECK, LOCAL_DECK_TOPIC, LOCAL_FINALE_CARD } from "./cardDrawLocalDeck.ts";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -92,10 +93,11 @@ export async function seedCardDrawLocal(
       `INSERT INTO games (topic, difficulty, question_count, status, access_code, created_by_admin, owner_admin_id, play_mode, host_plays_along)
        VALUES ($1, 'easy', $2, 'waiting', $3, TRUE, $4, 'card_draw', FALSE)
        RETURNING id`,
-      [LOCAL_DECK_TOPIC, LOCAL_DECK.length, randomRoomCode(), host.id],
+      [LOCAL_DECK_TOPIC, LOCAL_DECK.length + 1, randomRoomCode(), host.id],
     )).rows[0]!;
 
-    for (const [index, card] of LOCAL_DECK.entries()) {
+    // The six cards that are drawn, then the one kept for the grand finale.
+    for (const [index, card] of [...LOCAL_DECK, LOCAL_FINALE_CARD].entries()) {
       const question = (await client.query<{ id: number }>(
         `INSERT INTO questions (game_id, question_text, question_type, correct_answer, options, points, order_index)
          VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
@@ -109,8 +111,8 @@ export async function seedCardDrawLocal(
         ],
       )).rows[0]!;
       await client.query(
-        "INSERT INTO card_draw_cards (game_id, card_number, question_id) VALUES ($1, $2, $3)",
-        [game.id, card.cardNumber, question.id],
+        "INSERT INTO card_draw_cards (game_id, card_number, question_id, is_finale) VALUES ($1, $2, $3, $4)",
+        [game.id, card.cardNumber, question.id, card === LOCAL_FINALE_CARD],
       );
     }
 
@@ -141,7 +143,8 @@ async function main(): Promise<void> {
       hostPassword: process.env.CARD_DRAW_LOCAL_HOST_PASSWORD,
     });
     const cards = LOCAL_DECK.map((card) => String(card.cardNumber).padStart(2, "0")).join(", ");
-    console.log(`Added "${LOCAL_DECK_TOPIC}" (game ${seeded.gameId}) with cards ${cards}.`);
+    const finale = String(LOCAL_FINALE_CARD.cardNumber).padStart(2, "0");
+    console.log(`Added "${LOCAL_DECK_TOPIC}" (game ${seeded.gameId}) with cards ${cards} and the grand finale on card ${finale}.`);
     if (seeded.createdHost) console.log("Created a verified local host account for that email.");
     console.log("Run the server with CARD_DRAW_SETUP_ENABLED=true and open the game as that host.");
   } finally {

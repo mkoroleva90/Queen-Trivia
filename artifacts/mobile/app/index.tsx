@@ -34,6 +34,11 @@ export default function WelcomeScreen() {
   const [name, setName] = useState('');
   const [codeError, setCodeError] = useState('');
   const [nameError, setNameError] = useState('');
+  // Card Draw: the name typed is already in the game. Only a one-time code
+  // from the host brings that player back; a different name joins as new.
+  const [rejoinNeeded, setRejoinNeeded] = useState(false);
+  const [rejoinCode, setRejoinCode] = useState('');
+  const [rejoinError, setRejoinError] = useState('');
   const [pending, setPending] = useState(false);
 
   const slideAnim = useRef(new Animated.Value(0)).current;
@@ -92,6 +97,9 @@ export default function WelcomeScreen() {
     if (!trimmedName) { setNameError(COPY.join.error.enterName); return; }
     if (trimmedName.length > 50) { setNameError(COPY.join.error.nameTooLong); return; }
     setNameError('');
+    const typedRejoinCode = rejoinCode.trim();
+    if (rejoinNeeded && !typedRejoinCode) { setRejoinError(COPY.cardDrawRejoin.enterCode); return; }
+    setRejoinError('');
     setPending(true);
     try {
       // If the player already has a stored session token, send it as a Bearer
@@ -105,13 +113,23 @@ export default function WelcomeScreen() {
       const res = await fetch(`${baseUrl}/api/auth/login`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ code: trimmedCode, name: trimmedName }),
+        body: JSON.stringify({
+          code: trimmedCode,
+          name: trimmedName,
+          ...(rejoinNeeded ? { rejoinCode: typedRejoinCode } : {}),
+        }),
       });
       if (res.status === 401) { setCodeError(COPY.join.error.codeExpired); animateStep(2); return; }
       if (!res.ok) {
         const errBody = await res.json().catch(() => null) as { error?: string; code?: string } | null;
         if (errBody?.code === 'content_filtered' && errBody.error) {
           setNameError(errBody.error);
+        } else if (errBody?.code === 'name_in_use') {
+          // Ask for the host's rejoin code. Nothing is joined yet.
+          setRejoinNeeded(true);
+          setRejoinCode('');
+        } else if (errBody?.code === 'rejoin_code_invalid') {
+          setRejoinError(COPY.cardDrawRejoin.codeRefused);
         } else {
           setNameError(COPY.join.error.somethingWrong);
         }
@@ -332,7 +350,13 @@ export default function WelcomeScreen() {
                     },
                   ]}
                   value={name}
-                  onChangeText={(t) => { setName(t); setNameError(''); }}
+                  onChangeText={(t) => {
+                    setName(t);
+                    setNameError('');
+                    // A different name is a different player: no code is needed.
+                    setRejoinNeeded(false);
+                    setRejoinError('');
+                  }}
                   placeholder={COPY.join.yourName}
                   placeholderTextColor={colors.mutedForeground}
                   autoCapitalize="words"
@@ -348,14 +372,47 @@ export default function WelcomeScreen() {
                 ) : null}
               </View>
 
+              {rejoinNeeded && (
+                <View style={styles.rejoinPanel} testID="rejoin-panel">
+                  <Text style={[styles.rejoinTitle, { color: colors.foreground }]}>{COPY.cardDrawRejoin.title}</Text>
+                  <Text style={styles.rejoinBody}>{COPY.cardDrawRejoin.nameInUse}</Text>
+                  <TextInput
+                    style={[
+                      styles.rejoinInput,
+                      {
+                        backgroundColor: colors.card,
+                        color: colors.foreground,
+                        borderColor: rejoinError ? colors.destructive : colors.muted,
+                      },
+                    ]}
+                    value={rejoinCode}
+                    onChangeText={(t) => { setRejoinCode(t); setRejoinError(''); }}
+                    placeholder={COPY.cardDrawRejoin.codePlaceholder}
+                    placeholderTextColor={colors.mutedForeground}
+                    accessibilityLabel={COPY.cardDrawRejoin.codeLabel}
+                    keyboardType="number-pad"
+                    textContentType="oneTimeCode"
+                    returnKeyType="join"
+                    onSubmitEditing={handleNameSubmit}
+                    maxLength={12}
+                    testID="rejoin-code-input"
+                  />
+                  {rejoinError ? (
+                    <Text style={[styles.errorText, { color: colors.destructive }]} testID="rejoin-error">
+                      <Ionicons name="alert-circle" size={13} /> {rejoinError}
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+
               <CTAButton
                 bg={colors.accent}
                 color={colors.accentForeground}
                 onPress={handleNameSubmit}
                 loading={pending}
-                pendingLabel={COPY.join.joining}
+                pendingLabel={rejoinNeeded ? COPY.cardDrawRejoin.rejoining : COPY.join.joining}
               >
-                {COPY.join.enterLobby}
+                {rejoinNeeded ? COPY.cardDrawRejoin.rejoinBtn : COPY.join.enterLobby}
               </CTAButton>
             </View>
           )}
@@ -467,6 +524,13 @@ const styles = StyleSheet.create({
   codeInput: { height: 70, borderRadius: 18, borderWidth: 2, fontSize: 30, fontWeight: '800', textAlign: 'center', letterSpacing: 6, paddingHorizontal: 16 },
   nameInput: { height: 60, borderRadius: 16, borderWidth: 1.5, fontSize: 20, fontWeight: '700', textAlign: 'center', letterSpacing: 2, paddingHorizontal: 16 },
   errorText: { fontSize: 13, fontWeight: '500' },
+  rejoinPanel: {
+    gap: 8, borderRadius: 18, borderWidth: 1, padding: 16,
+    backgroundColor: 'rgba(255,229,0,.08)', borderColor: 'rgba(255,229,0,.35)',
+  },
+  rejoinTitle: { fontSize: 17, fontWeight: '800', fontFamily: 'Manrope_800ExtraBold' },
+  rejoinBody: { fontSize: 14, fontWeight: '500', lineHeight: 20, color: '#d6cfe6' },
+  rejoinInput: { height: 56, borderRadius: 16, borderWidth: 1.5, fontSize: 24, fontWeight: '800', textAlign: 'center', letterSpacing: 5, paddingHorizontal: 16 },
   ctaBtn: { height: 58, borderRadius: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   ctaBtnText: { fontSize: 15, fontWeight: '800', letterSpacing: 1 },
   dotsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 12, paddingBottom: 4 },

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Eye, Hourglass, Loader2, Lock, Sparkles, Trophy, WifiOff } from "lucide-react";
+import { Check, Eye, Hourglass, Loader2, Lock, PartyPopper, Sparkles, Trophy, WifiOff } from "lucide-react";
 import { COPY } from "@workspace/copy";
 import type { CardDrawPlayerRound, CardDrawPlayerView } from "@workspace/api-client-react";
 import {
@@ -58,6 +58,9 @@ const PANEL = {
  * A dare or story card is performed at the table by whoever drew it: there
  * is nothing to answer, and once the host has scored it every phone shows
  * who drew the card and the points they were given.
+ * A deck's grand finale comes after every other card: the phone says scores
+ * are locked, then shows the finale question for everyone to answer aloud.
+ * There is nothing to send and nothing is scored.
  * The mobile twin is artifacts/mobile/components/game/CardDrawPlayer.tsx.
  */
 export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Props) {
@@ -195,6 +198,71 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
             COPY.cardDrawPlay.waitingBody,
           );
       break;
+
+    case "finale_ready":
+      body = notice(
+        <PartyPopper className="mx-auto h-12 w-12" style={{ color: "#ffe500" }} />,
+        COPY.cardDrawPlay.finaleSoonTitle,
+        COPY.cardDrawPlay.finaleSoonBody,
+      );
+      break;
+
+    case "finale": {
+      const question = snapshot?.finale?.question ?? null;
+      const choices = ((question?.options as { choices?: unknown } | null | undefined)?.choices as unknown[] | undefined ?? [])
+        .filter((choice): choice is string => typeof choice === "string");
+      body = (
+        <div
+          className="relative space-y-5 overflow-hidden rounded-[24px] p-7 text-center"
+          style={{
+            background: "linear-gradient(135deg, rgba(255,0,128,.28), rgba(15,23,36,.9) 45%, rgba(255,229,0,.2))",
+            border: "2px solid rgba(255,229,0,.6)",
+            boxShadow: "0 0 40px rgba(255,0,128,.25)",
+          }}
+          data-testid="card-draw-finale"
+        >
+          <Sparkles className="absolute left-4 top-4 h-6 w-6 animate-pulse" style={{ color: "#ffe500" }} aria-hidden="true" />
+          <Sparkles className="absolute right-4 top-6 h-5 w-5 animate-pulse" style={{ color: "#ff5aa8" }} aria-hidden="true" />
+          <Sparkles className="absolute bottom-1.5 right-2 h-4 w-4 animate-pulse" style={{ color: "#ffe500" }} aria-hidden="true" />
+          <PartyPopper className="mx-auto h-12 w-12" style={{ color: "#ffe500" }} />
+          <h3
+            className="text-3xl font-black uppercase"
+            style={{
+              letterSpacing: ".08em",
+              background: "linear-gradient(90deg, #ffe500, #ff7a00, #ff0080)",
+              WebkitBackgroundClip: "text",
+              backgroundClip: "text",
+              color: "transparent",
+            }}
+          >
+            {COPY.cardDraw.finaleTitle}
+          </h3>
+          <p
+            className="inline-block rounded-full px-4 py-1.5 text-[13px] font-extrabold uppercase"
+            style={{ letterSpacing: ".1em", color: "#ffe500", background: "rgba(255,229,0,.14)", border: "1px solid rgba(255,229,0,.5)" }}
+            data-testid="card-draw-finale-tagline"
+          >
+            {COPY.cardDraw.finaleTagline}
+          </p>
+          {question && (
+            <p className="break-words text-2xl font-extrabold leading-snug text-white" data-testid="card-draw-finale-question">
+              {question.questionText}
+            </p>
+          )}
+          {choices.length > 0 && (
+            <ul className="space-y-2 text-left">
+              {choices.map((choice) => (
+                <li key={choice} className="break-words rounded-[12px] px-4 py-3 text-[15px] font-semibold text-white" style={PANEL}>
+                  {choice}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="text-sm" style={{ color: "#c9d3e6" }}>{COPY.cardDrawPlay.finaleBody}</p>
+        </div>
+      );
+      break;
+    }
 
     case "open":
       body = round && (

@@ -18,5 +18,7 @@ export interface CardDrawDeck {
   maxCards: number;
   maxCardNumber: number;
   cards: CardDrawDeckCard[];
+  /** @nullable */
+  finaleCardNumber: number | null;
   questions: CardDrawDeckQuestion[];
 }

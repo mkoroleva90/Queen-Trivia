@@ -15,6 +15,7 @@ import {
 import { toJsonSafe } from "../lib/serialize.ts";
 import { assertGameOwnership } from "../lib/assertGameOwnership.ts";
 import { rankCardDrawStandings } from "../lib/cardDraw.ts";
+import { readFinaleQuestionId } from "./cardDrawSetup.ts";
 
 
 const router: IRouter = Router();
@@ -150,7 +151,12 @@ router.get("/games/:gameId/questions/stats", requireAdmin, async (req, res):Prom
  .from(questionsTable)
  .where(eq(questionsTable.gameId, gameId))
  // id breaks orderIndex ties so results match the in-game question order.
- .orderBy(asc(questionsTable.orderIndex), asc(questionsTable.id));
+ .orderBy(asc(questionsTable.orderIndex), asc(questionsTable.id))
+ // A Card Draw deck's grand finale is never answered or scored: it has no statistics.
+ .then(async (rows) => {
+  const finaleQuestionId = await readFinaleQuestionId(gameId);
+  return rows.filter((row) => row.id !== finaleQuestionId);
+ });
 
 
 const answerStats = await db

@@ -2,7 +2,7 @@
  * A six-card Card Draw deck for local testing, with every kind of card:
  * trivia as multiple choice (02 and 15) and as a short fill-in with an
  * accepted alias (07), one predict card (04), one dare (09) and one story
- * (12).
+ * (12). A seventh card, 18, is kept apart as the deck's grand finale.
  *
  * Everything here is fictional. This file is used only by the local seed
  * script and the tests. It is not imported by the server or either app, so
@@ -74,3 +74,15 @@ export const LOCAL_DECK: LocalCard[] = [
     options: null,
   },
 ].sort((a, b) => a.cardNumber - b.cardNumber) as LocalCard[];
+
+/**
+ * The deck's grand finale: kept for the end, answered aloud by everyone and
+ * never scored. It is not one of the six cards that are drawn.
+ */
+export const LOCAL_FINALE_CARD: LocalCard = {
+  cardNumber: 18,
+  questionType: "story",
+  questionText: "Tell the table your favourite memory of a fictional seaside holiday.",
+  correctAnswer: "",
+  options: null,
+};

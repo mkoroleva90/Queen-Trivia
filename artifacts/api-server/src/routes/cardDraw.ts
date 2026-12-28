@@ -8,6 +8,7 @@
  *   POST /games/:gameId/card-draw/rounds/:roundId/reveal       host reveals and scores
  *   POST /games/:gameId/card-draw/rounds/:roundId/award        host awards a dare or story card
  *   POST /games/:gameId/card-draw/rounds/:roundId/draw-next    host goes back to the numbers
+ *   POST /games/:gameId/card-draw/finale                       host starts the grand finale
  *   POST /games/:gameId/card-draw/finish                       host ends the game
  *   GET  /games/:gameId/card-draw/host                         the shared host screen
  *   GET  /games/:gameId/card-draw/player                       one player's screen
@@ -38,8 +39,15 @@
  *
  * A dare or story card is performed at the table by the player who drew it.
  * Nobody answers it on a phone and it is never locked: the host says who
- * performed it and gives one point or none, which scores and reveals the card
- * in one step. A repeated award finds the work done and changes nothing.
+ * performed it and gives 1 to 5 points, or 0 for a pass, which scores and
+ * reveals the card in one step. A repeated award finds the work done and
+ * changes nothing.
+ *
+ * A deck may keep one card for a grand finale. That card is never a round:
+ * it is not on the number grid, opening its number early is refused without
+ * showing its question, and once every other card has been played and put
+ * away the host starts it. Its question then goes to every screen and
+ * everyone answers aloud. Nothing about it is submitted, awarded or scored.
  *
  * Every write takes the same two row locks in the same order — the game row,
  * then the game's Card Draw state row (exclusive) — so the steps of a round
@@ -56,7 +64,7 @@
 
 import { Router, type IRouter, type Response } from "express";
 import { rateLimit, ipKeyGenerator } from "express-rate-limit";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   db,
   gamesTable,
@@ -168,6 +176,8 @@ const REFUSED = {
   performanceAwardRequired: refuse(409, "award_required", COPY.cardDraw.performanceAwardRequired),
   performanceNotThisCard: refuse(409, "not_a_performance_card", COPY.cardDraw.performanceNotThisCard),
   performerNotFound: refuse(404, "performer_not_found", COPY.cardDraw.performerNotFound),
+  finaleTooEarly: refuse(409, "finale_too_early", COPY.cardDraw.finaleTooEarly),
+  finaleMissing: refuse(404, "finale_not_found", COPY.cardDraw.finaleMissing),
 } as const;
 
 function sendRefusal(res: Response, refusal: Refusal): void {
@@ -353,6 +363,70 @@ async function performerPointsOf(tx: Tx, round: LoadedRound["round"]): Promise<n
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
+// ── The grand finale ─────────────────────────────────────────────────────────
+//
+// A deck may keep one card for the end: everyone answers it aloud and nobody
+// scores. It is never a round, so it has no submissions, no awards and no
+// place in results. All that is stored is when the host started it.
+
+/**
+ * The deck's finale card and how far the game is from it, or null when the
+ * deck has none. `ready` once every regular card has been played and no card
+ * is in play. The prompt is given only once the finale has started.
+ */
+async function readFinale(tx: Tx, gameId: number, state: CardDrawGame | undefined) {
+  const [card] = await tx
+    .select({ cardNumber: cardDrawCardsTable.cardNumber, question: questionsTable })
+    .from(cardDrawCardsTable)
+    .leftJoin(questionsTable, eq(cardDrawCardsTable.questionId, questionsTable.id))
+    .where(and(eq(cardDrawCardsTable.gameId, gameId), eq(cardDrawCardsTable.isFinale, true)));
+  if (!card) return null;
+
+  const [unplayed] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(cardDrawCardsTable)
+    .leftJoin(cardDrawRoundsTable, eq(cardDrawRoundsTable.cardId, cardDrawCardsTable.id))
+    .where(and(
+      eq(cardDrawCardsTable.gameId, gameId),
+      eq(cardDrawCardsTable.isFinale, false),
+      isNull(cardDrawRoundsTable.id),
+    ));
+
+  const startedAt = state?.finaleStartedAt ?? null;
+  return {
+    cardNumber: card.cardNumber,
+    ready: startedAt === null
+      && (unplayed?.count ?? 0) === 0
+      && state?.deckFrozenAt != null
+      && state.phase === "waiting_for_draw",
+    startedAt,
+    question: startedAt !== null ? cardDrawPrompt(card.question) : null,
+  };
+}
+
+/**
+ * Start the grand finale. Refused until every regular card has been played
+ * and put away. Asked again once it has started, it changes nothing. Scores
+ * are not touched: nothing about the finale is ever scored.
+ */
+async function startFinale(
+  tx: Tx,
+  gameId: number,
+  state: CardDrawGame,
+): Promise<Refusal | { kind: "ok"; view: CardDrawHostView }> {
+  const finale = await readFinale(tx, gameId, state);
+  if (!finale) return REFUSED.finaleMissing;
+  if (finale.startedAt === null) {
+    if (!finale.ready) return REFUSED.finaleTooEarly;
+    await tx
+      .update(cardDrawGamesTable)
+      .set({ finaleStartedAt: sql`clock_timestamp()` })
+      .where(eq(cardDrawGamesTable.gameId, gameId));
+    await saveState(tx, gameId, {});
+  }
+  return { kind: "ok", view: await buildHostView(tx, gameId) };
+}
+
 /**
  * The shared host screen. While a card is open or locked it carries the
  * prompt and who has responded — never what anyone answered or points for
@@ -377,12 +451,15 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
     })
     .from(cardDrawCardsTable)
     .leftJoin(cardDrawRoundsTable, eq(cardDrawRoundsTable.cardId, cardDrawCardsTable.id))
-    .where(eq(cardDrawCardsTable.gameId, gameId))
+    // The finale card is not drawn: it is not on the grid.
+    .where(and(eq(cardDrawCardsTable.gameId, gameId), eq(cardDrawCardsTable.isFinale, false)))
     .orderBy(asc(cardDrawCardsTable.cardNumber));
 
   const active = state?.activeRoundId != null
     ? await loadRound(tx, gameId, state.activeRoundId)
     : undefined;
+
+  const finale = await readFinale(tx, gameId, state);
 
   const submissions = active
     ? await tx
@@ -511,6 +588,14 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
         }
       : null,
     standings: rankCardDrawStandings(participants),
+    finale: finale
+      ? {
+          cardNumber: finale.cardNumber,
+          ready: finale.ready,
+          startedAt: finale.startedAt,
+          question: finale.question,
+        }
+      : null,
   }));
 }
 
@@ -550,6 +635,10 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
         featuredName: await featuredNameOf(tx, active.round),
       }
     : null;
+
+  // A phone hears of the finale only once every regular card is done, and
+  // gets its question only once the host has started it.
+  const finale = await readFinale(tx, gameId, state);
 
   // Only after Reveal, and only this player's own line and total.
   const [award] = active?.round.revealedAt
@@ -597,6 +686,9 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
           result: award ? { points: award.points, totalScore: award.totalScore } : null,
         }
       : null,
+    finale: finale && (finale.ready || finale.startedAt !== null)
+      ? { started: finale.startedAt !== null, question: finale.question }
+      : null,
   }));
 }
 
@@ -631,6 +723,7 @@ router.post("/games/:gameId/card-draw/rounds", requireAdmin, async (req, res): P
       .select({
         id: cardDrawCardsTable.id,
         cardKind: cardDrawCardsTable.cardKind,
+        isFinale: cardDrawCardsTable.isFinale,
         question: questionsTable,
       })
       .from(cardDrawCardsTable)
@@ -640,6 +733,11 @@ router.post("/games/:gameId/card-draw/rounds", requireAdmin, async (req, res): P
         eq(cardDrawCardsTable.cardNumber, body.data.cardNumber),
       ));
     if (!card) return REFUSED.cardNotFound;
+
+    // The finale card is never a round. Opened early it is refused, and its
+    // question stays unseen; once every regular card is done, opening it
+    // starts the finale, the same as the Start Grand Finale button.
+    if (card.isFinale) return startFinale(tx, gameId, locked.state);
 
     const [played] = await tx
       .select({ id: cardDrawRoundsTable.id })
@@ -696,6 +794,33 @@ router.post("/games/:gameId/card-draw/rounds", requireAdmin, async (req, res): P
     return;
   }
   res.status(201).json(outcome.view);
+  announceRoundChanged(gameId, outcome.view.revision);
+});
+
+// ── Host: start the grand finale ─────────────────────────────────────────────
+
+router.post("/games/:gameId/card-draw/finale", requireAdmin, async (req, res): Promise<void> => {
+  const params = CardDrawGameParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const { gameId } = params.data;
+  if (!await assertGameOwnership(req, res, gameId)) return;
+
+  const outcome = await db.transaction(async (tx) => {
+    const game = await lockGame(tx, gameId);
+    if (!game) return REFUSED.notEnabled;
+    const locked = await lockLiveState(tx, gameId, game);
+    if (locked.kind === "refused") return locked;
+    return startFinale(tx, gameId, locked.state);
+  });
+
+  if (outcome.kind === "refused") {
+    sendRefusal(res, outcome);
+    return;
+  }
+  res.json(outcome.view);
   announceRoundChanged(gameId, outcome.view.revision);
 });
 
@@ -1232,10 +1357,11 @@ router.post("/games/:gameId/card-draw/finish", requireAdmin, async (req, res): P
       .for("update");
 
     const cardCounts = async () => {
+      // The finale card is never drawn, so it is neither played nor unplayed.
       const [cards] = await tx
         .select({ count: sql<number>`count(*)::int` })
         .from(cardDrawCardsTable)
-        .where(eq(cardDrawCardsTable.gameId, gameId));
+        .where(and(eq(cardDrawCardsTable.gameId, gameId), eq(cardDrawCardsTable.isFinale, false)));
       const [played] = await tx
         .select({ count: sql<number>`count(*)::int` })
         .from(cardDrawRoundsTable)

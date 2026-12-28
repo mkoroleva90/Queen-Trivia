@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { buildJoinUrl, formatCardNumber, joinSiteLabel } from '@workspace/card-d
 import { Text } from '@/components/ThemedText';
 import { JoinQr } from '@/components/JoinQr';
 import { CardDrawFeaturedPicker } from '@/components/admin/CardDrawFeaturedPicker';
+import { CardDrawRejoinDialog } from '@/components/admin/CardDrawRejoinDialog';
 import { API_BASE_URL } from '@/lib/apiBase';
 import {
   CARD_DRAW_LOBBY_REFRESH_MS,
@@ -29,6 +30,7 @@ type Props = {
  * code, a QR code that opens the join page with the code filled in, and the
  * names of the players as they join. Nothing about answers is shown. When the
  * deck holds a prediction card, the host also picks the featured player here.
+ * A player who lost their place gets a one-time rejoin code from here.
  * The web twin is artifacts/trivia-game/src/components/admin/CardDrawLobby.tsx.
  */
 export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
@@ -36,6 +38,8 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const updateGame = useUpdateGame();
+  // The list of players to make a rejoin code for.
+  const [rejoinOpen, setRejoinOpen] = useState(false);
 
   const { data: lobby, isError } = useQuery({
     queryKey: cardDrawLobbyKey(gameId),
@@ -127,11 +131,28 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
                 ))}
               </View>
             )}
+            {lobby.players.length > 0 && lobby.status !== 'completed' && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setRejoinOpen(true)}
+                hitSlop={8}
+                testID="card-draw-rejoin-open"
+                style={s.rejoinBtn}
+              >
+                <Ionicons name="help-buoy-outline" size={16} color="#9aa6bc" />
+                <Text style={s.rejoinText}>{COPY.cardDrawRejoin.helpBtn}</Text>
+              </Pressable>
+            )}
 
             <View style={{ marginTop: 32 }}>
               {lobby.cardNumbers.length > 0 && (
-                <Text style={[s.muted, { marginBottom: 16 }]}>
+                <Text style={[s.muted, { marginBottom: lobby.finaleCardNumber !== null ? 6 : 16 }]}>
                   {COPY.cardDrawSetup.cardList(lobby.cardNumbers.map(formatCardNumber).join(', '))}
+                </Text>
+              )}
+              {lobby.finaleCardNumber !== null && (
+                <Text style={s.finale} testID="card-draw-lobby-finale">
+                  {COPY.cardDrawSetup.finaleCard(formatCardNumber(lobby.finaleCardNumber))}
                 </Text>
               )}
               {waiting ? (
@@ -164,6 +185,13 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
             </View>
           </View>
         </View>
+      )}
+      {rejoinOpen && lobby && (
+        <CardDrawRejoinDialog
+          gameId={gameId}
+          players={lobby.players.map((player) => ({ userId: player.userId, name: player.name }))}
+          onClose={() => setRejoinOpen(false)}
+        />
       )}
     </ScrollView>
   );
@@ -212,6 +240,9 @@ const s = StyleSheet.create({
     paddingVertical: 8,
   },
   playerName: { fontSize: 18, fontFamily: 'Manrope_600SemiBold', color: '#ffffff' },
+  rejoinBtn: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 16 },
+  rejoinText: { fontSize: 14, fontFamily: 'Manrope_600SemiBold', color: '#9aa6bc' },
+  finale: { marginBottom: 16, fontSize: 14, lineHeight: 20, fontFamily: 'Manrope_600SemiBold', color: '#ffe500' },
   startBtn: {
     flexDirection: 'row',
     alignItems: 'center',

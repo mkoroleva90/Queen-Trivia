@@ -1,10 +1,12 @@
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Loader2, Play } from "lucide-react";
+import { ArrowLeft, LifeBuoy, Loader2, Play } from "lucide-react";
 import { COPY } from "@workspace/copy";
 import { getListGamesQueryKey, useUpdateGame } from "@workspace/api-client-react";
 import { buildJoinUrl, formatCardNumber, joinSiteLabel } from "@workspace/card-draw-setup";
 import { JoinQr } from "@/components/JoinQr";
 import { CardDrawFeaturedPicker } from "@/components/admin/CardDrawFeaturedPicker";
+import { CardDrawRejoinDialog } from "@/components/admin/CardDrawRejoinDialog";
 import { useToast } from "@/hooks/use-toast";
 import {
   CARD_DRAW_LOBBY_REFRESH_MS,
@@ -30,12 +32,15 @@ function publicOrigin(): string {
  * code, a QR code that opens the join page with the code filled in, and the
  * names of the players as they join. Nothing about answers is shown. When the
  * deck holds a prediction card, the host also picks the featured player here.
+ * A player who lost their place gets a one-time rejoin code from here.
  * The mobile twin is artifacts/mobile/components/admin/CardDrawLobby.tsx.
  */
 export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const updateGame = useUpdateGame();
+  // The list of players to make a rejoin code for.
+  const [rejoinOpen, setRejoinOpen] = useState(false);
 
   const { data: lobby, isError } = useQuery({
     queryKey: cardDrawLobbyKey(gameId),
@@ -135,11 +140,26 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
                   ))}
                 </ul>
               )}
+              {lobby.players.length > 0 && lobby.status !== "completed" && (
+                <button
+                  type="button"
+                  onClick={() => setRejoinOpen(true)}
+                  data-testid="card-draw-rejoin-open"
+                  className="mt-4 flex items-center gap-1.5 self-start text-sm font-semibold text-[#9aa6bc] underline-offset-4 transition hover:text-white hover:underline"
+                >
+                  <LifeBuoy className="h-4 w-4" /> {COPY.cardDrawRejoin.helpBtn}
+                </button>
+              )}
 
               <div className="mt-auto pt-8">
                 {lobby.cardNumbers.length > 0 && (
                   <p className="mb-4 text-sm text-[#9aa6bc]">
                     {COPY.cardDrawSetup.cardList(lobby.cardNumbers.map(formatCardNumber).join(", "))}
+                  </p>
+                )}
+                {lobby.finaleCardNumber !== null && (
+                  <p className="-mt-2 mb-4 text-sm font-semibold text-[#ffe500]" data-testid="card-draw-lobby-finale">
+                    {COPY.cardDrawSetup.finaleCard(formatCardNumber(lobby.finaleCardNumber))}
                   </p>
                 )}
                 {waiting ? (
@@ -174,6 +194,13 @@ export function CardDrawLobby({ gameId, onClose, onStarted }: Props) {
           </div>
         )}
       </div>
+      {rejoinOpen && lobby && (
+        <CardDrawRejoinDialog
+          gameId={gameId}
+          players={lobby.players.map((player) => ({ userId: player.userId, name: player.name }))}
+          onClose={() => setRejoinOpen(false)}
+        />
+      )}
     </div>
   );
 }

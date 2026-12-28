@@ -13,4 +13,6 @@ import type { CardDrawDeckCard } from './cardDrawDeckCard';
 export interface CardDrawDeckInput {
   enabled: boolean;
   cards: CardDrawDeckCard[];
+  /** @nullable */
+  finaleCardNumber?: number | null;
 }

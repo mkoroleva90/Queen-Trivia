@@ -193,8 +193,16 @@ router.post("/games/:gameId/card-draw/import", requireAdmin, async (req, res): P
     if (saved.length !== ordered.length) throw new Error("card draw import: not every question was saved");
 
     const idAt = new Map(saved.map((question) => [question.orderIndex, question.id]));
+    // The deck's grand finale card, when the file names one: the check above
+    // allows no more than one.
+    const finaleNumbers = new Set(cards.filter((card) => card.finale === true).map((card) => card.cardNumber));
     await tx.insert(cardDrawCardsTable).values(
-      ordered.map((question, index) => ({ gameId, cardNumber: question.cardNumber, questionId: idAt.get(index)! })),
+      ordered.map((question, index) => ({
+        gameId,
+        cardNumber: question.cardNumber,
+        questionId: idAt.get(index)!,
+        isFinale: finaleNumbers.has(question.cardNumber),
+      })),
     );
 
     // A Card Draw game is Host only.

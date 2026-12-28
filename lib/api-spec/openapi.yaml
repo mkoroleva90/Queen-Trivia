@@ -1239,7 +1239,7 @@ components:
     CardDrawPlayerView:
       description: A player's view of a Card Draw game. Identical in shape before and after the reveal; the round's result is null until the host reveals the card.
       type: object
-      required: [gameId, revision, phase, round]
+      required: [gameId, revision, phase, round, finale]
       properties:
         gameId: { type: integer }
         revision: { type: integer }
@@ -1248,6 +1248,20 @@ components:
         round:
           oneOf:
             - $ref: "#/components/schemas/CardDrawPlayerRound"
+            - type: "null"
+        finale:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawPlayerFinale"
+            - type: "null"
+    CardDrawPlayerFinale:
+      description: The grand finale as a player sees it. One unscored card that everyone answers aloud once every regular card has been played. The question is null until the host starts the finale.
+      type: object
+      required: [started, question]
+      properties:
+        started: { type: boolean }
+        question:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawQuestion"
             - type: "null"
     CardDrawSubmissionAck:
       description: Confirms a submission was recorded. Carries no points, correctness or correct answer.
@@ -1361,7 +1375,7 @@ components:
     CardDrawHostView:
       description: The host screen's view of a Card Draw game. Standings change only when a round is revealed.
       type: object
-      required: [gameId, revision, phase, deckFrozenAt, cards, round, standings]
+      required: [gameId, revision, phase, deckFrozenAt, cards, round, standings, finale]
       properties:
         gameId: { type: integer }
         revision: { type: integer }
@@ -1380,6 +1394,22 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CardDrawHostStanding"
+        finale:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawHostFinale"
+            - type: "null"
+    CardDrawHostFinale:
+      description: The deck's grand finale card on the host screen. It is never drawn or scored and is not one of the view's cards. ready once every regular card has been played and none is in play. The question is null until the host starts the finale.
+      type: object
+      required: [cardNumber, ready, startedAt, question]
+      properties:
+        cardNumber: { type: integer }
+        ready: { type: boolean }
+        startedAt: { type: ["string", "null"] }
+        question:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawQuestion"
+            - type: "null"
     CardDrawAvailability:
       description: Whether Card Draw can be set up, and whether a Card Draw game can be started, on this server.
       type: object
@@ -1406,7 +1436,7 @@ components:
     CardDrawDeck:
       description: A game's Card Draw setup. The questions are listed only while the deck can still be edited.
       type: object
-      required: [gameId, enabled, editable, maxCards, maxCardNumber, cards, questions]
+      required: [gameId, enabled, editable, maxCards, maxCardNumber, cards, finaleCardNumber, questions]
       properties:
         gameId: { type: integer }
         enabled: { type: boolean }
@@ -1417,6 +1447,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CardDrawDeckCard"
+        finaleCardNumber: { type: ["integer", "null"] }
         questions:
           type: array
           items:
@@ -1431,6 +1462,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CardDrawDeckCard"
+        finaleCardNumber: { type: ["integer", "null"] }
     CardDrawImportCardInput:
       description: >-
         One card of an imported deck, as the host confirmed it. A trivia card is
@@ -1454,6 +1486,9 @@ components:
         aliases:
           type: array
           items: { type: string }
+        finale:
+          type: boolean
+          description: The deck's grand finale card. At most one card may say so.
     CardDrawImportInput:
       description: >-
         A whole deck read from a CSV on the host's device and confirmed by the
@@ -1474,10 +1509,20 @@ components:
         participantId: { type: integer }
         userId: { type: integer }
         name: { type: string }
+    CardDrawRejoinCode:
+      description: A one-time code the host makes for a player who lost their place in a Card Draw game. Shown once, to the host only.
+      type: object
+      required: [gameId, userId, name, code, expiresAt]
+      properties:
+        gameId: { type: integer }
+        userId: { type: integer }
+        name: { type: string }
+        code: { type: string }
+        expiresAt: { type: string }
     CardDrawLobby:
       description: The host's lobby for a Card Draw game. Who has joined, and nothing about answers.
       type: object
-      required: [gameId, topic, status, accessCode, cardNumbers, deckReady, launchAvailable, needsFeaturedPlayer, featuredParticipantId, players]
+      required: [gameId, topic, status, accessCode, cardNumbers, finaleCardNumber, deckReady, launchAvailable, needsFeaturedPlayer, featuredParticipantId, players]
       properties:
         gameId: { type: integer }
         topic: { type: string }
@@ -1489,6 +1534,7 @@ components:
         cardNumbers:
           type: array
           items: { type: integer }
+        finaleCardNumber: { type: ["integer", "null"] }
         deckReady: { type: boolean }
         launchAvailable: { type: boolean }
         needsFeaturedPlayer: { type: boolean }

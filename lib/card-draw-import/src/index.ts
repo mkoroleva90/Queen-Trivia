@@ -200,6 +200,12 @@ export type CardDrawImportCard = {
   choices: string[];
   acceptedAnswer: string;
   aliases: string[];
+  /**
+   * The deck's grand finale: kept for the end of the game, answered aloud by
+   * everyone and never scored. At most one card of a deck. Left out for
+   * every other card.
+   */
+  finale?: boolean;
 };
 
 // ── A row, as it is shown and edited in the preview ──────────────────────────
@@ -222,6 +228,8 @@ export type CardDrawImportRow = {
   acceptedAnswer: string;
   /** As typed: accepted spellings separated by commas. */
   aliasesText: string;
+  /** The deck's grand finale card: the file's Finale column said YES, or the host said so. Left out otherwise. */
+  finale?: boolean;
 };
 
 // ── Reading the file ─────────────────────────────────────────────────────────
@@ -261,6 +269,7 @@ type Columns = {
   challenge?: number;
   type?: number;
   accepted?: number;
+  finale?: number;
   choices: number[];
 };
 
@@ -271,6 +280,7 @@ const HEADER_NAMES = {
   type: ["type", "card type", "question type"],
   prompt: ["prompt"],
   accepted: ["accepted answer", "accepted answers", "correct answer", "answer"],
+  finale: ["finale", "grand finale"],
 };
 
 /**
@@ -289,6 +299,7 @@ function readHeader(record: string[]): Columns | null {
 
   const title = find(HEADER_NAMES.title);
   const accepted = find(HEADER_NAMES.accepted);
+  const finale = find(HEADER_NAMES.finale);
   const choices = ["a", "b", "c", "d", "e", "f"]
     .map((letter) => labels.findIndex((text) => text === `choice ${letter}` || text === `option ${letter}`))
     .filter((column) => column >= 0);
@@ -299,8 +310,18 @@ function readHeader(record: string[]): Columns | null {
     ...(challenge >= 0 ? { challenge } : {}),
     ...(type >= 0 ? { type } : {}),
     ...(accepted >= 0 ? { accepted } : {}),
+    ...(finale >= 0 ? { finale } : {}),
     choices,
   };
+}
+
+/**
+ * Whether a Finale cell marks its card as the grand finale: YES, in any
+ * case, or one of the other ways a sheet says yes ("Y", "TRUE", "X", "1", a
+ * tick). A blank cell, NO and anything else do not.
+ */
+export function cardDrawImportFinaleOf(value: string): boolean {
+  return ["yes", "y", "true", "x", "1", "\u2713", "\u2714", "finale", "grand finale"].includes(label(value));
 }
 
 /**
@@ -354,7 +375,10 @@ export function cardDrawImportCorrectChoice(choices: string[], acceptedAnswer: s
  * left out. Below it, a row is a card when its Mission cell holds a card
  * number. Blank rows, dividers, lap rules and footers hold none and are left
  * out. Printed points, alternate dares and any other column are not read at
- * all.
+ * all: what a card can score is decided by its kind, not by the file.
+ *
+ * A file may have a Finale column. A row whose Finale cell says YES is the
+ * deck's grand finale card. A file without that column has none.
  *
  * What kind of card a row is comes from its Type cell, or else its Challenge
  * cell. A trivia card's answer comes from its Accepted answer cell; when the
@@ -412,6 +436,7 @@ export function readCardDrawImport(text: string): CardDrawImportRead {
       choices,
       acceptedAnswer: named !== null ? choices[named] : accepted,
       aliasesText: "",
+      ...(cardDrawImportFinaleOf(cell(record, columns.finale)) ? { finale: true } : {}),
     });
   }
   if (rows.length === 0) return { ok: false, problem: "no_cards" };
@@ -438,7 +463,9 @@ export type CardDrawImportProblem =
   | "correct_choice_missing"
   /** A fill-in trivia card with no accepted answer. */
   | "accepted_answer_missing"
-  | "aliases_too_many";
+  | "aliases_too_many"
+  /** More than one card is marked as the grand finale: a deck has one at most. */
+  | "finale_duplicate";
 
 /** The parts of a row or a card that are checked. */
 export type CardDrawImportCheckable = {
@@ -448,6 +475,7 @@ export type CardDrawImportCheckable = {
   choices: string[];
   acceptedAnswer: string;
   aliases: string[];
+  finale?: boolean;
 };
 
 export type CardDrawImportCheck = {
@@ -457,6 +485,8 @@ export type CardDrawImportCheck = {
   missingNumbers: number[];
   /** Numbers more than one card has. */
   duplicateNumbers: number[];
+  /** Numbers of the cards marked as the grand finale. More than one is a problem. */
+  finaleNumbers: number[];
   valid: boolean;
 };
 
@@ -520,8 +550,8 @@ function checkOne(card: CardDrawImportCheckable): CardDrawImportProblem[] {
 
 /**
  * Check a whole deck against its template. The deck is valid only when every
- * card is, and each number is one of the template's, used once. Numbers may
- * be skipped.
+ * card is, each number is one of the template's, used once, and no more
+ * than one card is the grand finale. Numbers may be skipped.
  */
 export function checkCardDrawImport(
   cards: CardDrawImportCheckable[],
@@ -532,12 +562,15 @@ export function checkCardDrawImport(
     if (card.cardNumber !== null) counts.set(card.cardNumber, (counts.get(card.cardNumber) ?? 0) + 1);
   }
 
+  const finales = cards.filter((card) => card.finale === true);
+
   const problems = cards.map((card) => {
     const found: CardDrawImportProblem[] = [];
     const number = card.cardNumber;
     if (number === null || !Number.isInteger(number)) found.push("number_missing");
     else if (number < template.firstCard || number > template.lastCard) found.push("number_out_of_range");
     else if ((counts.get(number) ?? 0) > 1) found.push("number_duplicate");
+    if (card.finale === true && finales.length > 1) found.push("finale_duplicate");
     return [...found, ...checkOne(card)];
   });
 
@@ -554,6 +587,7 @@ export function checkCardDrawImport(
     problems,
     missingNumbers,
     duplicateNumbers,
+    finaleNumbers: finales.flatMap((card) => (card.cardNumber === null ? [] : [card.cardNumber])).sort((a, b) => a - b),
     valid: cards.length > 0 && problems.every((found) => found.length === 0),
   };
 }
@@ -614,6 +648,7 @@ export function cardDrawImportRowCheckable(row: CardDrawImportRow): CardDrawImpo
     choices: row.choices,
     acceptedAnswer: row.acceptedAnswer,
     aliases: parseCardDrawImportAliases(row.aliasesText),
+    ...(row.finale === true ? { finale: true } : {}),
   };
 }
 
@@ -650,20 +685,35 @@ export function cardDrawImportCards(
           ? choices[cardDrawImportCorrectChoice(choices, row.acceptedAnswer) as number]
           : fillIn ? row.acceptedAnswer.trim() : "",
         aliases: fillIn ? parseCardDrawImportAliases(row.aliasesText) : [],
+        ...(row.finale === true ? { finale: true } : {}),
       };
     })
     .sort((a, b) => a.cardNumber - b.cardNumber);
 }
 
-/** How many cards of each type the rows hold. A row with no type yet is not counted. */
+/**
+ * How many regular cards of each type the rows hold. A row with no type yet
+ * is not counted, and neither is the grand finale card, which is not drawn.
+ */
 export function cardDrawImportFormatCounts(
-  rows: ReadonlyArray<{ format: CardDrawImportFormat | null }>,
+  rows: ReadonlyArray<{ format: CardDrawImportFormat | null; finale?: boolean }>,
 ): Record<CardDrawImportFormat, number> {
   const counts: Record<CardDrawImportFormat, number> = { trivia: 0, dare: 0, predict: 0, story: 0 };
   for (const row of rows) {
-    if (row.format !== null) counts[row.format] += 1;
+    if (row.format !== null && row.finale !== true) counts[row.format] += 1;
   }
   return counts;
+}
+
+/**
+ * The rows with one of them made the grand finale, or no longer the finale.
+ * A deck has one at most, so choosing a row takes the mark off every other.
+ */
+export function setCardDrawImportFinale(rows: CardDrawImportRow[], rowId: string, finale: boolean): CardDrawImportRow[] {
+  return rows.map((row) => {
+    const { finale: _was, ...rest } = row;
+    return row.id === rowId && finale ? { ...rest, finale: true } : rest;
+  });
 }
 
 // ── Editing a row ────────────────────────────────────────────────────────────

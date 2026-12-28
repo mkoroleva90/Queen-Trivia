@@ -17,4 +17,5 @@ export interface CardDrawImportCardInput {
   choices: string[];
   acceptedAnswer: string;
   aliases: string[];
+  finale?: boolean;
 }

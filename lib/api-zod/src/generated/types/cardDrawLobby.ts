@@ -18,6 +18,8 @@ export interface CardDrawLobby {
   /** @nullable */
   accessCode: string | null;
   cardNumbers: number[];
+  /** @nullable */
+  finaleCardNumber: number | null;
   deckReady: boolean;
   launchAvailable: boolean;
   needsFeaturedPlayer: boolean;
