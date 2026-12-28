@@ -1,0 +1,174 @@
+== 1 ==
+$ git status --short | head -20
+exit=0
+$ git log --oneline -3
+37e72e6 Remove temporary diagnostics report
+d5590c2 Add temporary diagnostic file for Qt analysis
+7df44aa Merge branch 'main' of https://github.replit.internal/mkoroleva90/Queen-Trivia
+exit=0
+== 2 ==
+$ git pull --no-rebase --no-edit subrepl-02wr5itf main
+github.replit.internal ✅ is Replit's secure GitHub proxy
+From https://github.replit.internal/mkoroleva90/Queen-Trivia
+ * branch            main       -> FETCH_HEAD
+   524dd33..6f43b0a  main       -> subrepl-02wr5itf/main
+Merge made by the 'ort' strategy.
+ artifacts/mobile/app/admin/[gameId].tsx            | 31 ++++++++++++++--------
+ artifacts/mobile/app/admin/results/[gameId].tsx    |  5 ++--
+ artifacts/mobile/app/results/[id].tsx              |  4 +--
+ artifacts/mobile/components/admin/BuildTab.tsx     |  5 ++--
+ .../src/components/admin/QuestionBreakdown.tsx     |  6 ++++-
+ artifacts/trivia-game/src/pages/Admin.tsx          | 29 +++++++++++++-------
+ artifacts/trivia-game/src/pages/Results.tsx        |  4 +--
+ lib/card-draw-setup/src/cardDrawSetup.test.ts      | 17 ++++++++++++
+ lib/card-draw-setup/src/index.ts                   | 21 +++++++++++++++
+ lib/copy/src/index.ts                              |  2 ++
+ 10 files changed, 95 insertions(+), 29 deletions(-)
+exit=0
+$ git log --oneline 37e72e6..FETCH_HEAD
+6f43b0a Give the web editor's question rows room on phone-width screens
+091b7b7 Show what each card is worth in Card Draw, not the points it was written with
+exit=0
+== 3 ==
+
+$ pnpm install --frozen-lockfile
+╭ Warning ─────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│   Ignored build scripts: dtrace-provider@0.8.8, protobufjs@7.6.6.            │
+│   Run "pnpm approve-builds" to pick which dependencies should be allowed     │
+│   to run scripts.                                                            │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Done in 2.7s using pnpm v10.34.7
+exit=0
+== 4 ==
+
+$ pnpm run typecheck
+
+> workspace@0.0.0 typecheck /home/runner/workspace
+> pnpm run typecheck:libs && pnpm -r --filter "./artifacts/**" --filter "./scripts" --if-present run typecheck
+
+
+> workspace@0.0.0 typecheck:libs /home/runner/workspace
+> tsc --build
+
+Scope: 5 of 16 workspace projects
+artifacts/api-server typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/mobile typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/mockup-sandbox typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/trivia-game typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/mockup-sandbox typecheck: Done
+scripts typecheck$ tsc -p tsconfig.json --noEmit
+scripts typecheck: Done
+artifacts/api-server typecheck: Done
+artifacts/trivia-game typecheck: Done
+artifacts/mobile typecheck: Done
+exit=0
+== 5 (last 15 lines per build) ==
+
+$ pnpm --filter @workspace/api-server run build
+
+> @workspace/api-server@0.0.0 build /home/runner/workspace/artifacts/api-server
+> node ./build.mjs
+
+
+  dist/index.mjs                   4.7mb ⚠️
+  dist/app.mjs                     4.6mb ⚠️
+  dist/pino-worker.mjs           153.4kb
+  dist/pino-file.mjs             142.1kb
+  dist/pino-pretty.mjs           114.4kb
+  dist/thread-stream-worker.mjs    7.3kb
+
+⚡ Done in 525ms
+exit=0
+
+$ pnpm --filter @workspace/trivia-game run build
+src/components/ui/tooltip.tsx (2:0): Error when using sourcemap for reporting an error: Can't resolve original location of error.
+src/components/ui/select.tsx (2:0): Error when using sourcemap for reporting an error: Can't resolve original location of error.
+src/components/ui/label.tsx (2:0): Error when using sourcemap for reporting an error: Can't resolve original location of error.
+✓ 2319 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/public/index.html                     1.41 kB │ gzip:   0.52 kB
+dist/public/assets/index-2SdGLBFV.css    132.13 kB │ gzip:  21.13 kB
+dist/public/assets/index-D_q2iAhF.js   1,092.79 kB │ gzip: 319.56 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 5.12s
+exit=0
+
+$ pnpm --filter @workspace/mobile run build
+[Metro] Android Bundled 18539ms node_modules/.pnpm/expo-router@6.0.24_@types+react-dom@19.1.11_@types+react@19.1.17__@types+react@19.1.17__fdb348e3fa81840b33cbb7dec3670e5a/node_modules/expo-router/entry.js (1812 modules)
+android bundle ready
+Fetching ios manifest...
+Fetching android manifest...
+android manifest ready
+ios manifest ready
+All downloads completed successfully
+Processing assets...
+Found 38 unique asset(s)
+Copying assets...
+Copied 38 assets
+Updated bundle URLs
+Updating manifests and creating landing page...
+Manifests updated
+Build complete! Deploy to: https://d136c741-2813-4934-a5a4-c7a204eeb6f8-00-2myj6pjeweloe.picard.replit.dev
+exit=0
+== 6 ==
+
+$ pnpm --filter @workspace/card-draw-setup run test
+  ✔ a Card Draw game offers only what a card can be: trivia two ways, predict, dare and story (0.16998ms)
+  ✔ a regular quiz keeps every type it had, and never offers predict, dare or story (0.051305ms)
+  ✔ keeps the type a question already has on show, in its usual place (0.076305ms)
+  ✔ knows a dare and a story as the cards performed at the table (0.065513ms)
+  ✔ shows what a card is worth in Card Draw, whatever points the question was written with (0.081111ms)
+  ✔ shows a question's own points in every other game (0.041083ms)
+✔ the question types an editor offers (0.626662ms)
+ℹ tests 24
+ℹ suites 4
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 314.624915
+exit=0
+== 7 ==
+Restarted workflow `artifacts/api-server: API Server`.
+status=success (no shell exit code)
+Restarted workflow `artifacts/mobile: expo`.
+status=success (no shell exit code)
+Restarted workflow `artifacts/trivia-game: web`.
+status=success (no shell exit code)
+Restarted workflow `artifacts/mockup-sandbox: Component Preview Server`.
+status=success (no shell exit code)
+
+$ curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8080/api/healthz
+200
+exit=0
+== 8 ==
+
+$ grep -c "questionPointsShown" lib/card-draw-setup/src/index.ts
+1
+exit=0
+
+$ grep -c "cardDrawPointsNote" lib/copy/src/index.ts
+1
+exit=0
+
+$ grep -c "sm:flex-nowrap" artifacts/trivia-game/src/pages/Admin.tsx
+1
+exit=0
+
+$ git ls-files artifacts/mobile/static-build | wc -l
+0
+exit=0
+== 9 ==
+
+$ git status --short -- qt-diagnostics-tmp.txt
+?? qt-diagnostics-tmp.txt
+exit=0
+END OF REPORT
