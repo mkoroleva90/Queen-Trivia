@@ -33,6 +33,19 @@ import {
 
 /** The fewer numbers on a row, the larger each one is drawn. */
 const NUMBER_SIZE = { 3: "text-6xl sm:text-7xl", 4: "text-5xl sm:text-6xl", 5: "text-4xl sm:text-5xl" } as const;
+/** Each number button is its own measuring box, so its digits can follow its width. */
+const TILE_BOX = { containerType: "inline-size" } as const;
+/** Digits that grow and shrink with their button. A browser that can't do this keeps NUMBER_SIZE. */
+const TILE_DIGITS = { fontSize: "min(42cqw, 6rem)", lineHeight: 1 } as const;
+/**
+ * The grid is as wide as its panel, but never so wide that its rows run off the
+ * bottom of the screen: the buttons are square, so its width sets its height.
+ * 340px is the room the header and the panel's heading take above and below it.
+ */
+function gridMaxWidth(columns: number, tiles: number): string {
+  const rows = Math.max(1, Math.ceil(tiles / columns));
+  return `max(18rem, calc((100dvh - 340px - ${(rows - 1) * 12}px) / ${rows} * ${columns} + ${(columns - 1) * 12}px))`;
+}
 
 type Props = {
   game: Game;
@@ -315,19 +328,30 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
 
     case "draw":
       body = (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
           <div className={`${PANEL} p-6 sm:p-8 space-y-5`}>
-            <div>
-              <h2 className="text-3xl font-extrabold text-[#eef2f8]">
-                {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedTitle : COPY.cardDrawHost.drawTitle}
-              </h2>
-              <p className="mt-1 text-base text-[#9aa6bc]">
-                {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedBody : COPY.cardDrawHost.drawBody}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-3xl font-extrabold text-[#eef2f8]">
+                  {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedTitle : COPY.cardDrawHost.drawTitle}
+                </h2>
+                <p className="mt-1 text-base text-[#9aa6bc]">
+                  {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedBody : COPY.cardDrawHost.drawBody}
+                </p>
+              </div>
+              <p
+                className="shrink-0 rounded-full border border-[#ff0080]/50 bg-[#ff0080]/10 px-4 py-2 text-lg font-extrabold tabular-nums text-[#eef2f8]"
+                data-testid="card-draw-cards-left"
+              >
+                {COPY.cardDrawHost.cardsLeft(screen.unplayedCards, screen.cards.length)}
               </p>
             </div>
             <div
               className="grid gap-3"
-              style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+              style={{
+                gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                maxWidth: gridMaxWidth(columns, screen.cards.length + (finaleNumber === null ? 0 : 1)),
+              }}
               data-testid="card-draw-grid"
             >
               {screen.cards.map((card) => {
@@ -339,13 +363,14 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
                     disabled={card.played || busy}
                     onClick={() => act(() => openCardDrawCard(game.id, card.cardNumber))}
                     aria-label={card.played ? COPY.cardDrawHost.playedCardLabel(label) : COPY.cardDrawHost.openCardLabel(label)}
+                    style={TILE_BOX}
                     className={
                       card.played
                         ? "flex aspect-square flex-col items-center justify-center rounded-2xl border border-[#1b2740] bg-[#0a1019] text-[#3b475c]"
                         : "flex aspect-square flex-col items-center justify-center rounded-2xl border-2 border-[#ff0080]/60 bg-[#ff0080]/10 text-white transition hover:bg-[#ff0080]/25 disabled:opacity-60"
                     }
                   >
-                    <span className={`${NUMBER_SIZE[columns]} font-black tabular-nums ${card.played ? "line-through" : ""}`}>{label}</span>
+                    <span className={`${NUMBER_SIZE[columns]} font-black tabular-nums ${card.played ? "line-through" : ""}`} style={TILE_DIGITS}>{label}</span>
                     {card.played && (
                       <span className="mt-1 text-[10px] font-bold uppercase tracking-[.18em]">{COPY.cardDrawHost.playedTag}</span>
                     )}
@@ -359,11 +384,12 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
                   onClick={() => setFinaleNotice(true)}
                   aria-label={COPY.cardDrawHost.finaleCardLabel(finaleLabel)}
                   data-testid="card-draw-finale-tile"
+                  style={TILE_BOX}
                   className="flex aspect-square flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#ffe500]/60 bg-[#ffe500]/10 text-[#ffe500] transition hover:bg-[#ffe500]/20 disabled:opacity-60"
                 >
-                  <span className={`${NUMBER_SIZE[columns]} font-black tabular-nums`}>{finaleLabel}</span>
+                  <span className={`${NUMBER_SIZE[columns]} font-black tabular-nums`} style={TILE_DIGITS}>{finaleLabel}</span>
                   <span className="mt-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-[.18em]">
-                    <Sparkles className="h-3 w-3" /> {COPY.cardDrawHost.finaleTag}
+                    <Lock className="h-3 w-3" /> {COPY.cardDrawHost.finaleTag}
                   </span>
                 </button>
               )}

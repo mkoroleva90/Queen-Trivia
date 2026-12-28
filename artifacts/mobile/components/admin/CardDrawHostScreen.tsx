@@ -358,12 +358,21 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
       body = (
         <View style={[s.columns, wide ? s.row : null]}>
           <View style={[s.panel, wide ? s.grow : null]}>
-            <Text style={s.title}>
-              {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedTitle : COPY.cardDrawHost.drawTitle}
-            </Text>
-            <Text style={s.muted}>
-              {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedBody : COPY.cardDrawHost.drawBody}
-            </Text>
+            <View style={s.drawHead}>
+              <View style={s.drawHeadText}>
+                <Text style={s.title}>
+                  {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedTitle : COPY.cardDrawHost.drawTitle}
+                </Text>
+                <Text style={s.muted}>
+                  {screen.unplayedCards === 0 ? COPY.cardDrawHost.allPlayedBody : COPY.cardDrawHost.drawBody}
+                </Text>
+              </View>
+              <View style={s.cardsLeft}>
+                <Text style={s.cardsLeftText} testID="card-draw-cards-left">
+                  {COPY.cardDrawHost.cardsLeft(screen.unplayedCards, screen.cards.length)}
+                </Text>
+              </View>
+            </View>
             <View style={s.grid} testID="card-draw-grid">
               {screen.cards.map((card) => {
                 const label = formatCardNumber(card.cardNumber);
@@ -395,7 +404,7 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
                   >
                     <Text style={[s.tileNumber, { fontSize: numberSize, color: '#ffe500' }]}>{finaleLabel}</Text>
                     <View style={s.tileFinaleTagRow}>
-                      <Ionicons name="sparkles" size={10} color="#ffe500" />
+                      <Ionicons name="lock-closed" size={10} color="#ffe500" />
                       <Text style={[s.tileTag, { marginTop: 0, color: '#ffe500' }]}>{COPY.cardDrawHost.finaleTag}</Text>
                     </View>
                   </Pressable>
@@ -865,6 +874,13 @@ const s = StyleSheet.create({
   tileNumberPlayed: { color: '#3b475c', textDecorationLine: 'line-through' },
   tileFinale: { borderWidth: 2, borderStyle: 'dashed', borderColor: 'rgba(255,229,0,.6)', backgroundColor: 'rgba(255,229,0,.1)' },
   tileFinaleTagRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  drawHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  drawHeadText: { flexShrink: 1, minWidth: 0, gap: 4 },
+  cardsLeft: {
+    borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,0,128,.5)', backgroundColor: 'rgba(255,0,128,.1)',
+    paddingHorizontal: 16, paddingVertical: 8,
+  },
+  cardsLeftText: { fontSize: 18, fontWeight: '800', color: '#eef2f8', fontFamily: 'Manrope_800ExtraBold', fontVariant: ['tabular-nums'] },
   finaleEarly: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, borderRadius: 16, borderWidth: 2,
     paddingHorizontal: 20, paddingVertical: 16, backgroundColor: 'rgba(255,229,0,.1)', borderColor: 'rgba(255,229,0,.5)',

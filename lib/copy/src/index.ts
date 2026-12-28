@@ -994,6 +994,8 @@ export const COPY = {
     playedCardLabel: (label: string) => `Card ${label}, already played`,
     /** Small tag on a number that has been played. */
     playedTag:       'Played',
+    /** Beside the grid's heading: how many of the cards that are drawn are still to play. */
+    cardsLeft:       (left: number, total: number) => `${left} of ${total} ${total === 1 ? 'card' : 'cards'} left`,
     /** The room code, for a player who needs to get back in. */
     roomCode:        'Room code',
     /** How many players have answered the card in play, e.g. "4 of 5 answered". */
@@ -1109,7 +1111,7 @@ export const COPY = {
     notPerformedMark: '—',
     // ── The grand finale ──
     /** The finale card's place on the number grid. `label` is two digits, e.g. "18". */
-    finaleCardLabel: (label: string) => `Card ${label}, the grand finale`,
+    finaleCardLabel: (label: string) => `Card ${label}, the grand finale. Locked until every other card is played.`,
     /** Small tag on that number. */
     finaleTag:       'Finale',
     /** Replaces "Draw next" on the last regular card when the deck has a finale. */
