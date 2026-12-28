@@ -260,6 +260,13 @@ if (!participant) {
     return;
 }
 
+// Card Draw answers go to the card in play and are not graded on arrival.
+// This route would grade any question of the game at once, so it stays shut.
+if (game.playMode === "card_draw") {
+    res.status(409).json({ error: COPY.cardDraw.answerInPlayOnly, code: "card_draw_game" });
+    return;
+}
+
 const [question] = await db
     .select()
     .from(questionsTable)
@@ -789,6 +796,11 @@ router.post(
 
         if (!game) {
             res.status(404).json({ error: "Game not found" });
+            return;
+        }
+        // A Card Draw host runs the cards and never answers.
+        if (game.playMode === "card_draw") {
+            res.status(409).json({ error: COPY.cardDraw.hostDoesNotPlay, code: "card_draw_game" });
             return;
         }
         if (!game.hostPlaysAlong || !game.hostUserId) {

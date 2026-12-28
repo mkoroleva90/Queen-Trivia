@@ -3,7 +3,7 @@ import { Router, type IRouter } from "express";
 import { isAdminRequest } from "../lib/playerContext.ts";
 import { createHmac } from "node:crypto";
 import { eq, asc, count } from "drizzle-orm";
-import { db, gamesTable, questionsTable } from "@workspace/db";
+import { db, gamesTable, questionsTable, cardDrawGamesTable } from "@workspace/db";
 import {
  ListGameQuestionsParams,
  ListGameQuestionsResponse,
@@ -96,7 +96,7 @@ function normalizeWikimediaThumbnailWidth(value: string): string {
     return url.toString();
 }
 
-function safePlayerImageUrl(value: string | null): string | null {
+export function safePlayerImageUrl(value: string | null): string | null {
     if (value === null) return null;
     return isAllowedImageUrl(value) ? normalizeWikimediaThumbnailWidth(value) : null;
 }
@@ -124,7 +124,7 @@ function displayOrder(items: string[], seed: string): string[] {
  * grading. Players need the same values to interact with those question types,
  * but must never receive their correct associations or sequence.
  */
-function redactPlayerQuestion<T extends {
+export function redactPlayerQuestion<T extends {
     id: number;
     correctAnswer: string;
     questionType: string;
@@ -181,6 +181,20 @@ function redactPlayerQuestion<T extends {
     }
 
     return { ...safeQuestion, options };
+}
+
+/**
+ * Once a Card Draw game goes live its cards are fixed: the question behind
+ * each number must stay as it was when the deck was set. Games that are not
+ * Card Draw games have no such row and are never affected.
+ */
+async function isCardDrawDeckFrozen(gameId: number): Promise<boolean> {
+    const [state] = await db
+        .select({ deckFrozenAt: cardDrawGamesTable.deckFrozenAt })
+        .from(cardDrawGamesTable)
+        .where(eq(cardDrawGamesTable.gameId, gameId))
+        .limit(1);
+    return state?.deckFrozenAt != null;
 }
 
 function validateSpecialistQuestion(
@@ -320,6 +334,7 @@ router.get("/games/:gameId/questions", requireAuth, async (req, res): Promise<vo
     const [game, questions] = await Promise.all([
         db.select({
             status: gamesTable.status,
+            playMode: gamesTable.playMode,
         })
             .from(gamesTable)
             .where(eq(gamesTable.id, params.data.gameId))
@@ -347,15 +362,20 @@ router.get("/games/:gameId/questions", requireAuth, async (req, res): Promise<vo
         ...question,
         imageUrl: safePlayerImageUrl(question.imageUrl),
     }));
+    // A live Card Draw game hands out one prompt at a time, through its own
+    // routes, when the host opens a card. This list gives players nothing, and
+    // gives the host no answer key, because the host's screen is shared with
+    // the room.
+    const cardDrawLive = game.playMode === "card_draw" && game.status === "active";
     // Players receive every question of an active or completed game — play is
     // self-paced, so nothing is held back for a host release. Waiting games
     // still expose nothing.
     const visibleQuestions = isAdmin
         ? decoded
-        : game.status === "completed" || game.status === "active"
+        : (game.status === "completed" || game.status === "active") && !cardDrawLive
             ? playerSafeQuestions
             : [];
-    const response = isAdmin || game.status === "completed"
+    const response = (isAdmin && !cardDrawLive) || game.status === "completed"
         ? visibleQuestions
         : visibleQuestions.map(redactPlayerQuestion);
 
@@ -474,6 +494,11 @@ router.patch("/questions/:questionId", requireAdmin, async (req, res): Promise<v
 
  if (!await assertGameOwnership(req, res, existing.gameId)) return;
 
+ if (await isCardDrawDeckFrozen(existing.gameId)) {
+     res.status(409).json({ error: COPY.cardDraw.deckFrozen, code: "card_draw_deck_frozen" });
+     return;
+ }
+
   const specialistError = validateSpecialistQuestion(
       parsed.data.questionType ?? existing.questionType,
       parsed.data.correctAnswer ?? existing.correctAnswer,
@@ -533,6 +558,11 @@ router.delete("/questions/:questionId", requireAdmin, async (req, res): Promise<
  }
 
  if (!await assertGameOwnership(req, res, existing.gameId)) return;
+
+ if (await isCardDrawDeckFrozen(existing.gameId)) {
+     res.status(409).json({ error: COPY.cardDraw.deckFrozen, code: "card_draw_deck_frozen" });
+     return;
+ }
 
  const [question] = await db
      .delete(questionsTable)

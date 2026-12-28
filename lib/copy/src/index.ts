@@ -461,6 +461,46 @@ export const COPY = {
   },
 
   /**
+   * Card Draw — an optional play mode where the host opens one numbered card
+   * at a time and every player answers it together.
+   *
+   * These are the messages the server sends back when a Card Draw action is
+   * refused. Web and mobile must show them exactly as written here.
+   */
+  cardDraw: {
+    /** A Card Draw action was sent to a game that is not a Card Draw game. */
+    notEnabled:        "This game doesn't use Card Draw.",
+    /** The game is still a draft, or it has ended. */
+    gameNotLive:       'Card Draw only runs while the game is live.',
+    /** The game's cards have not been set up yet. */
+    deckNotReady:      "This game's cards aren't set up yet.",
+    /** The host tried to open a card while another card is still in play. */
+    roundInProgress:   'Finish the card in play before opening another.',
+    /** The host entered a number that is not on any card in this game. */
+    cardNotFound:      "That card number isn't in this game.",
+    /** The host entered a number that was already drawn in this game. */
+    cardAlreadyPlayed: 'That card has already been played.',
+    /** The card exists but holds something Card Draw cannot run yet. */
+    cardNotPlayable:   "That card can't be played yet.",
+    /** An answer or a lock was sent for a card that is not the one in play. */
+    roundNotCurrent:   "That card isn't the one in play.",
+    /** A player tried to answer after the host locked answers. */
+    answersLocked:     'Answers are locked for this card.',
+    /** A player tried to answer the same card twice. */
+    alreadySubmitted:  "You've already answered this card.",
+    /** The answer is blank, too long or not one of the card's options. */
+    invalidAnswer:     "That answer doesn't fit this card. Please try again.",
+    /** Someone who has not joined the game tried to answer or view a card. */
+    notJoined:         'Join the game before answering.',
+    /** A player used the self-paced answer route in a Card Draw game. */
+    answerInPlayOnly:  'This game uses Card Draw. Answer the card in play.',
+    /** The host tried to answer along in a Card Draw game. */
+    hostDoesNotPlay:   "The host doesn't answer in a Card Draw game.",
+    /** The host tried to edit or delete a question after the game went live. */
+    deckFrozen:        "This game's cards are set. Questions can't be changed now.",
+  },
+
+  /**
    * Join-code choice step — shown after the run-mode screen and before the
    * "Ready to Go!" success screen, on BOTH web and mobile. The code input
    * starts blank — leaving it blank keeps the game's auto-assigned code;

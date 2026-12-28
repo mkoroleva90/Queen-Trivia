@@ -52,6 +52,8 @@ export const CardDrawPlayerRoundSchema = zod.object({
   cardNumber: zod.number(),
   cardKind: CardDrawCardKindSchema,
   question: CardDrawQuestionSchema.nullable(),
+  // null: nothing sent yet. Empty: the player passed, or sent nothing before
+  // the host locked the card.
   submittedAnswer: zod.string().nullable(),
 });
 
@@ -63,7 +65,10 @@ export const CardDrawPlayerViewSchema = zod.object({
   round: CardDrawPlayerRoundSchema.nullable(),
 });
 
-/** Confirms a submission was recorded. No points, correctness or correct answer. */
+/**
+ * Confirms a submission was recorded. No points, correctness or correct
+ * answer. An empty submittedAnswer means the player passed.
+ */
 export const CardDrawSubmissionAckSchema = zod.object({
   gameId: zod.number(),
   roundId: zod.number(),
@@ -126,6 +131,38 @@ export const CardDrawHostViewSchema = zod.object({
   round: CardDrawHostRoundSchema.nullable(),
   standings: zod.array(CardDrawHostStandingSchema),
 });
+
+// ── Requests ─────────────────────────────────────────────────────────────────
+// Hand-written, like the schemas above: these routes are not in the OpenAPI
+// spec yet.
+
+/** Path of every Card Draw route: /api/games/:gameId/card-draw/… */
+export const CardDrawGameParams = zod.object({
+  gameId: zod.coerce.number().int().positive(),
+});
+
+/** Path of the routes that act on one round. */
+export const CardDrawRoundParams = zod.object({
+  gameId: zod.coerce.number().int().positive(),
+  roundId: zod.coerce.number().int().positive(),
+});
+
+/** POST /api/games/:gameId/card-draw/rounds — the host opens a card. */
+export const CardDrawOpenRoundBody = zod.object({
+  cardNumber: zod.number().int().min(1),
+});
+
+/** Longest answer a player may send, before any per-card rule applies. */
+export const CARD_DRAW_ANSWER_MAX_LENGTH = 2000;
+
+/**
+ * POST /api/games/:gameId/card-draw/rounds/:roundId/submissions — a player
+ * sends either an answer or a pass, never both.
+ */
+export const CardDrawSubmitBody = zod.union([
+  zod.object({ answer: zod.string().max(CARD_DRAW_ANSWER_MAX_LENGTH) }).strict(),
+  zod.object({ pass: zod.literal(true) }).strict(),
+]);
 
 // ── Keep runtime validation and the generated types in step ─────────────────
 

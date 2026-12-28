@@ -409,7 +409,8 @@ router.patch("/games/:gameId", requireAdmin, async (req, res): Promise<void> => 
  // Play-along: when the game just went active with hostPlaysAlong on and the
  // host player record hasn't been created yet, auto-create a player-user for
  // the admin and register them as a game participant.
- if (game.status === "active" && game.hostPlaysAlong && !game.hostUserId && req.session.adminAccountId) {
+ // A Card Draw host runs the cards and never answers, so no host player is made.
+ if (game.status === "active" && game.hostPlaysAlong && !game.hostUserId && req.session.adminAccountId && game.playMode !== "card_draw") {
      const [admin] = await db
          .select({ email: adminAccountsTable.email, displayName: adminAccountsTable.displayName })
          .from(adminAccountsTable)

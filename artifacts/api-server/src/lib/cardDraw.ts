@@ -1,0 +1,122 @@
+/**
+ * Card Draw rules that need no database, kept apart from the routes so they
+ * can be unit-tested on their own.
+ */
+
+import { decodeHtml } from "./decodeHtml.ts";
+import { containsBannedContent } from "./contentFilter.ts";
+
+/** Question types a card can hold today. */
+export const CARD_DRAW_QUESTION_TYPES = ["multiple_choice", "write_in", "ordering"] as const;
+export type CardDrawQuestionType = (typeof CARD_DRAW_QUESTION_TYPES)[number];
+
+/** Longest short fill-in answer, counted after trimming. */
+export const CARD_DRAW_WRITE_IN_MAX_LENGTH = 200;
+
+/** A pass is stored as an empty answer, like a skip in a self-paced game. */
+export const CARD_DRAW_PASS = "";
+
+type StoredQuestion = {
+  questionType: string;
+  options: unknown;
+};
+
+function stringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const items = value.map((item) => (typeof item === "string" ? item.trim() : ""));
+  return items.every((item) => item.length > 0) ? items : null;
+}
+
+function optionsOf(question: StoredQuestion): Record<string, unknown> {
+  return typeof question.options === "object" && question.options !== null && !Array.isArray(question.options)
+    ? (question.options as Record<string, unknown>)
+    : {};
+}
+
+/** The choices of a multiple-choice card, as players see them. */
+function choicesOf(question: StoredQuestion): string[] | null {
+  const choices = stringList(optionsOf(question).choices);
+  return choices ? choices.map((choice) => decodeHtml(choice).trim()) : null;
+}
+
+/** The items of an ordering card. Their stored order is the answer key. */
+function itemsOf(question: StoredQuestion): string[] | null {
+  return stringList(optionsOf(question).items);
+}
+
+export function isCardDrawQuestionType(value: string): value is CardDrawQuestionType {
+  return (CARD_DRAW_QUESTION_TYPES as readonly string[]).includes(value);
+}
+
+/**
+ * Whether a question can be put in front of players as a card: a supported
+ * type with the options that type needs.
+ */
+export function isPlayableCardDrawQuestion(question: StoredQuestion): boolean {
+  if (!isCardDrawQuestionType(question.questionType)) return false;
+  if (question.questionType === "multiple_choice") {
+    const choices = choicesOf(question);
+    return choices !== null && choices.length >= 2 && new Set(choices).size === choices.length;
+  }
+  if (question.questionType === "ordering") {
+    const items = itemsOf(question);
+    return items !== null && items.length >= 2 && new Set(items).size === items.length;
+  }
+  return true;
+}
+
+export type CardDrawAnswerCheck =
+  | { ok: true; answer: string }
+  | { ok: false; reason: "invalid" | "content_filtered" };
+
+/**
+ * Check a player's answer against the shape of the card, and return it in the
+ * form that is stored. This says nothing about whether the answer is right.
+ *
+ *  - multiple choice: exactly one of the card's choices
+ *  - ordering: every item once, separated by "|"
+ *  - short fill-in: some text, up to CARD_DRAW_WRITE_IN_MAX_LENGTH characters
+ */
+export function checkCardDrawAnswer(question: StoredQuestion, rawAnswer: string): CardDrawAnswerCheck {
+  const answer = rawAnswer.trim();
+  if (!answer) return { ok: false, reason: "invalid" };
+
+  if (question.questionType === "multiple_choice") {
+    const choices = choicesOf(question);
+    return choices?.includes(answer) ? { ok: true, answer } : { ok: false, reason: "invalid" };
+  }
+
+  if (question.questionType === "ordering") {
+    const items = itemsOf(question);
+    const parts = answer.split("|").map((part) => part.trim());
+    const complete = items !== null
+      && parts.length === items.length
+      && new Set(parts).size === parts.length
+      && parts.every((part) => items.includes(part));
+    return complete ? { ok: true, answer: parts.join("|") } : { ok: false, reason: "invalid" };
+  }
+
+  if (question.questionType === "write_in") {
+    if (answer.length > CARD_DRAW_WRITE_IN_MAX_LENGTH) return { ok: false, reason: "invalid" };
+    if (containsBannedContent(answer)) return { ok: false, reason: "content_filtered" };
+    return { ok: true, answer };
+  }
+
+  return { ok: false, reason: "invalid" };
+}
+
+/**
+ * Rank players by points. Players level on points share a rank, and the next
+ * rank skips accordingly (1, 1, 3). Ties keep the order they were given in.
+ */
+export function rankCardDrawStandings<T extends { totalPoints: number }>(
+  players: T[],
+): Array<T & { rank: number }> {
+  return players
+    .map((player, index) => ({ player, index }))
+    .sort((a, b) => b.player.totalPoints - a.player.totalPoints || a.index - b.index)
+    .map(({ player }) => ({
+      ...player,
+      rank: 1 + players.filter((other) => other.totalPoints > player.totalPoints).length,
+    }));
+}
