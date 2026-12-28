@@ -445,10 +445,22 @@ describe("Card Draw — reveal, draw next and finish for a table of five", () =>
       });
       assert.equal(view.body.round.result.points, 0);
       const keys = allKeys(view.body);
-      for (const secret of ["results", "standings", "submissions", "correctAnswer", "isCorrect", "totalPoints", "rank", "userId", "userName"]) {
+      for (const secret of ["results", "submissions", "correctAnswer", "isCorrect", "totalPoints", "userId", "userName"]) {
         assert.equal(keys.has(secret), false, `player screen must not carry ${secret}`);
       }
-      const text = JSON.stringify(view.body);
+      // The standings, as the shared screen has them: a rank, a name and a
+      // total for each player, this phone's own line marked, and no ids.
+      assert.deepEqual(
+        view.body.round.standings,
+        shared.standings.map((row: { userId: number; userName: string; totalPoints: number; rank: number }) => ({
+          rank: row.rank,
+          name: row.userName,
+          points: row.totalPoints,
+          isYou: row.userId === player.userId,
+        })),
+      );
+      // Outside the standings, nothing names another player or says what anyone answered.
+      const text = JSON.stringify({ ...view.body, round: { ...view.body.round, standings: null } });
       for (const other of [CORRECT_BAKER, "dessa plumtree", marigold.name, thaddeus.name]) {
         assert.equal(text.includes(other), false, `player screen must not contain "${other}"`);
       }

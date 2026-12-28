@@ -514,7 +514,7 @@ describe("Card Draw prediction — featured player picks C and predicts B; the o
   let roundId: number;
   let firstReveal: Record<string, unknown>;
 
-  const HIDDEN_KEYS = ["tally", "topChoices", "featuredAnswer", "featuredPrediction", "results", "standings", "isCorrect", "points", "totalScore", "correctAnswer"];
+  const HIDDEN_KEYS = ["tally", "topChoices", "featuredAnswer", "featuredPrediction", "results", "isCorrect", "points", "totalScore", "correctAnswer", "rank"];
 
   before(async () => {
     owner = await seedHost("table");
@@ -630,6 +630,7 @@ describe("Card Draw prediction — featured player picks C and predicts B; the o
           assert.ok(!keys.has(hidden), `${hidden} reached a phone while ${phase}`);
         }
         assert.equal(view.body.round.result, null);
+        assert.equal(view.body.round.standings, null, `standings reached a phone while ${phase}`);
       }
       // A guesser's view holds their own guess and nothing of the featured player's.
       const guesser = await playerView(thaddeus, game);
@@ -700,9 +701,13 @@ describe("Card Draw prediction — featured player picks C and predicts B; the o
       const view = await playerView(player, game);
       assert.deepEqual(view.body.round.result, { points, totalScore: points });
       const keys = allKeys(view.body);
-      for (const hidden of ["tally", "topChoices", "featuredAnswer", "featuredPrediction", "results", "standings"]) {
+      for (const hidden of ["tally", "topChoices", "featuredAnswer", "featuredPrediction", "results", "userId", "userName", "totalPoints"]) {
         assert.ok(!keys.has(hidden), `${hidden} reached a phone after Reveal`);
       }
+      // The standings reach every phone after Reveal: names, totals and ranks, and this phone's own line marked.
+      const lines = view.body.round.standings as Array<{ rank: number; name: string; points: number; isYou: boolean }>;
+      assert.deepEqual(lines.filter((line) => line.isYou).map((line) => [line.name, line.points]), [[player.name, points]]);
+      assert.deepEqual(lines.map((line) => Object.keys(line).sort().join()), lines.map(() => "isYou,name,points,rank"));
     }
     assert.equal((await playerView(thaddeus, game)).body.round.predictedAnswer, null);
     assert.equal((await playerView(marigold, game)).body.round.predictedAnswer, B);

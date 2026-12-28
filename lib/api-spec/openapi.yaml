@@ -1211,7 +1211,7 @@ components:
     CardDrawPlayerRound:
       description: The active round as one player sees it. Their own submission only, and after the host reveals the card their own award and total; never the official answer or other players' answers.
       type: object
-      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer, predictedAnswer, prediction, performance, result]
+      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer, predictedAnswer, prediction, performance, result, standings]
       properties:
         roundId: { type: integer }
         roundNumber: { type: integer }
@@ -1236,6 +1236,20 @@ components:
           oneOf:
             - $ref: "#/components/schemas/CardDrawPlayerResult"
             - type: "null"
+        standings:
+          description: Every player's name, total and rank, in rank order. Null until the host reveals the card.
+          type: ["array", "null"]
+          items:
+            $ref: "#/components/schemas/CardDrawPlayerStanding"
+    CardDrawPlayerStanding:
+      description: One line of the standings as a player's phone shows them once a card is revealed. A name, a total and a rank; never an id or anything anyone answered.
+      type: object
+      required: [rank, name, points, isYou]
+      properties:
+        rank: { type: integer }
+        name: { type: string }
+        points: { type: integer }
+        isYou: { type: boolean }
     CardDrawPlayerView:
       description: A player's view of a Card Draw game. Identical in shape before and after the reveal; the round's result is null until the host reveals the card.
       type: object

@@ -648,12 +648,14 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
       assert.deepEqual(Object.keys(view).sort(), ["finale", "gameId", "phase", "revision", "round"]);
       assert.deepEqual(
         Object.keys(view.round).sort(),
-        ["cardKind", "cardNumber", "performance", "predictedAnswer", "prediction", "question", "result", "roundId", "roundNumber", "submittedAnswer"],
+        ["cardKind", "cardNumber", "performance", "predictedAnswer", "prediction", "question", "result", "roundId", "roundNumber", "standings", "submittedAnswer"],
       );
       // The player's own award is only ever filled in at the reveal.
       assert.equal(view.round.result, null);
+      // And so are the standings: before it, a phone is sent none.
+      assert.equal(view.round.standings, null);
       const keys = allKeys(view);
-      for (const secret of [...PLAY_SECRETS, "standings", "results", "submissions", "cards"]) {
+      for (const secret of [...PLAY_SECRETS, "results", "submissions", "cards", "userId", "userName", "totalPoints", "rank"]) {
         assert.equal(keys.has(secret), false, `player view must not carry ${secret}`);
       }
     }

@@ -78,6 +78,18 @@ export const CardDrawPlayerPerformanceSchema = zod.object({
   points: zod.number().int().min(0).max(5).nullable(),
 });
 
+/**
+ * One line of the standings as a player's phone shows them once a card is
+ * revealed: a name, a total and a rank. Never an id, and never anything
+ * anyone answered.
+ */
+export const CardDrawPlayerStandingSchema = zod.object({
+  rank: zod.number().int(),
+  name: zod.string(),
+  points: zod.number().int(),
+  isYou: zod.boolean(),
+});
+
 export const CardDrawPlayerRoundSchema = zod.object({
   roundId: zod.number(),
   roundNumber: zod.number(),
@@ -96,6 +108,9 @@ export const CardDrawPlayerRoundSchema = zod.object({
   performance: CardDrawPlayerPerformanceSchema.nullable(),
   // null until the host reveals the card.
   result: CardDrawPlayerResultSchema.nullable(),
+  // Everyone's name, total and rank, in rank order. null until the host
+  // reveals the card.
+  standings: zod.array(CardDrawPlayerStandingSchema).nullable(),
 });
 
 /**

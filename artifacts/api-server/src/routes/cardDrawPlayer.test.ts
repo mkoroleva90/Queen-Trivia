@@ -58,6 +58,7 @@ type View = {
     submittedAnswer: string | null;
     performance: null | { performerName: string | null; isPerformer: boolean; points: number | null };
     result: null | { points: number; totalScore: number };
+    standings: null | Array<{ rank: number; name: string; points: number; isYou: boolean }>;
   };
 };
 
@@ -165,10 +166,12 @@ function allKeys(value: unknown, found = new Set<string>()): Set<string> {
 
 /** Everything a phone may ever be sent about a card, and nothing else. */
 const VIEW_KEYS = ["gameId", "revision", "phase", "round", "finale"];
-const ROUND_KEYS = ["roundId", "roundNumber", "cardNumber", "cardKind", "question", "submittedAnswer", "predictedAnswer", "prediction", "performance", "result"];
+const ROUND_KEYS = ["roundId", "roundNumber", "cardNumber", "cardKind", "question", "submittedAnswer", "predictedAnswer", "prediction", "performance", "result", "standings"];
+/** One line of the standings a phone is sent once a card is revealed: no id, and nothing anyone answered. */
+const STANDING_KEYS = ["rank", "name", "points", "isYou"];
 const NEVER_ON_A_PHONE = [
-  "correctAnswer", "alternateAnswers", "rubric", "isCorrect", "results", "standings", "submissions",
-  "userId", "userName", "totalPoints", "rank", "explanation", "factCheckUrl",
+  "correctAnswer", "alternateAnswers", "rubric", "isCorrect", "results", "submissions",
+  "userId", "userName", "totalPoints", "explanation", "factCheckUrl",
 ];
 
 /** The stage both apps would show for this snapshot. */
@@ -182,6 +185,17 @@ function assertPhoneSafe(snapshot: View, label: string): void {
   if (snapshot.round?.result) {
     assert.deepEqual(Object.keys(snapshot.round.result).sort(), ["points", "totalScore"], label);
     assert.equal(snapshot.phase, "revealed", `${label}: an award was sent before the reveal`);
+  }
+  // The standings: none before the reveal. After it, a rank, a name and a
+  // total for each player, with this phone's own line marked, and no more.
+  if (snapshot.round && snapshot.phase !== "revealed") {
+    assert.equal(snapshot.round.standings, null, `${label}: standings were sent before the reveal`);
+  }
+  for (const line of snapshot.round?.standings ?? []) {
+    assert.deepEqual(Object.keys(line).sort(), [...STANDING_KEYS].sort(), label);
+  }
+  if (snapshot.round?.standings) {
+    assert.equal(snapshot.round.standings.filter((line) => line.isYou).length, 1, `${label}: exactly one line is this phone's own`);
   }
 }
 
@@ -326,7 +340,7 @@ describe("Card Draw on two phones — card 02, multiple choice", () => {
     assert.equal((await view(wren, game)).round!.submittedAnswer, LIGHTHOUSE.correctAnswer);
   });
 
-  it("locks without scores, then reveals each phone its own award and total only", async () => {
+  it("locks without scores, then reveals each phone its own award, its total and the standings", async () => {
     await hostStep(host, game, roundId, "lock");
     for (const player of [wren, tom]) {
       const snapshot = await view(player, game);
@@ -348,9 +362,19 @@ describe("Card Draw on two phones — card 02, multiple choice", () => {
     assert.equal(forWren.round!.submittedAnswer, LIGHTHOUSE.correctAnswer);
     assert.deepEqual(forTom.round!.result, { points: 0, totalScore: 0 });
     assert.equal(forTom.round!.submittedAnswer, "Mossford");
-    // Nothing names the other player.
-    assert.equal(JSON.stringify(forTom).includes(wren.name), false);
-    assert.equal(JSON.stringify(forWren).includes(tom.name), false);
+    // Both phones get the same standings, each with its own line marked.
+    assert.deepEqual(forWren.round!.standings, [
+      { rank: 1, name: wren.name, points: 1, isYou: true },
+      { rank: 2, name: tom.name, points: 0, isYou: false },
+    ]);
+    assert.deepEqual(forTom.round!.standings, [
+      { rank: 1, name: wren.name, points: 1, isYou: false },
+      { rank: 2, name: tom.name, points: 0, isYou: true },
+    ]);
+    // Outside the standings, nothing names the other player.
+    const besidesStandings = (snapshot: View) => JSON.stringify({ ...snapshot, round: { ...snapshot.round, standings: null } });
+    assert.equal(besidesStandings(forTom).includes(wren.name), false);
+    assert.equal(besidesStandings(forWren).includes(tom.name), false);
     // A refresh after the reveal shows the same thing; the point is not given twice.
     assert.deepEqual(await view(wren, game), forWren);
   });

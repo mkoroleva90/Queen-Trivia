@@ -9,6 +9,7 @@ import type { CardDrawCardKind } from './cardDrawCardKind';
 import type { CardDrawPlayerPerformance } from './cardDrawPlayerPerformance';
 import type { CardDrawPlayerPrediction } from './cardDrawPlayerPrediction';
 import type { CardDrawPlayerResult } from './cardDrawPlayerResult';
+import type { CardDrawPlayerStanding } from './cardDrawPlayerStanding';
 import type { CardDrawQuestion } from './cardDrawQuestion';
 
 /**
@@ -27,4 +28,9 @@ export interface CardDrawPlayerRound {
   prediction: CardDrawPlayerPrediction | null;
   performance: CardDrawPlayerPerformance | null;
   result: CardDrawPlayerResult | null;
+  /**
+   * Every player's name, total and rank, in rank order. Null until the host reveals the card.
+   * @nullable
+   */
+  standings: CardDrawPlayerStanding[] | null;
 }

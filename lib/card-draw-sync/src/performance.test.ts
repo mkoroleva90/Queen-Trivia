@@ -70,7 +70,7 @@ describe("a dare or story card on a phone", () => {
   };
 
   it("has nothing to answer: the phone watches the table", () => {
-    assert.deepEqual(cardDrawPlayerScreen(open, "active"), { stage: "performing", answer: null, result: null });
+    assert.deepEqual(cardDrawPlayerScreen(open, "active"), { stage: "performing", answer: null, result: null, standings: null });
     assert.deepEqual(cardDrawPlayerPerformance(open), { kind: "dare", performerName: null, isPerformer: false, points: null });
   });
 
@@ -95,6 +95,7 @@ describe("a dare or story card on a phone", () => {
       stage: "revealed",
       answer: null,
       result: { points: 0, totalScore: 3 },
+      standings: null,
     });
     // Someone watching scored nothing themselves, and still sees what the performer was given.
     assert.deepEqual(cardDrawPlayerPerformance(watcher), { kind: "story", performerName: "Thaddeus", isPerformer: false, points: 4 });

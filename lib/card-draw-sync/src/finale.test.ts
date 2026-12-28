@@ -26,12 +26,12 @@ describe("a phone and the finale", () => {
 
   it("says the finale is next once every regular card is done", () => {
     const screen = cardDrawPlayerScreen({ ...between, finale: { started: false } }, "active");
-    assert.deepEqual(screen, { stage: "finale_ready", answer: null, result: null });
+    assert.deepEqual(screen, { stage: "finale_ready", answer: null, result: null, standings: null });
   });
 
   it("shows the finale once the host has started it, with nothing to answer", () => {
     const screen = cardDrawPlayerScreen({ ...between, finale: { started: true } }, "active");
-    assert.deepEqual(screen, { stage: "finale", answer: null, result: null });
+    assert.deepEqual(screen, { stage: "finale", answer: null, result: null, standings: null });
   });
 
   it("shows the end of the game over anything else", () => {

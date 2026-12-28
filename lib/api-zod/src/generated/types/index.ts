@@ -43,6 +43,7 @@ export * from './cardDrawPlayerPrediction';
 export * from './cardDrawPlayerPredictionRole';
 export * from './cardDrawPlayerResult';
 export * from './cardDrawPlayerRound';
+export * from './cardDrawPlayerStanding';
 export * from './cardDrawPlayerView';
 export * from './cardDrawQuestion';
 export * from './cardDrawQuestionOptions';

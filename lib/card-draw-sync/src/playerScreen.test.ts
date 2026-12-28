@@ -24,8 +24,8 @@ const snapshot = (
 
 describe("cardDrawPlayerScreen", () => {
   it("is loading until the first snapshot arrives", () => {
-    assert.deepEqual(cardDrawPlayerScreen(null, "active"), { stage: "loading", answer: null, result: null });
-    assert.deepEqual(cardDrawPlayerScreen(null, undefined), { stage: "loading", answer: null, result: null });
+    assert.deepEqual(cardDrawPlayerScreen(null, "active"), { stage: "loading", answer: null, result: null, standings: null });
+    assert.deepEqual(cardDrawPlayerScreen(null, undefined), { stage: "loading", answer: null, result: null, standings: null });
   });
 
   it("waits while no card is in play", () => {
@@ -37,18 +37,18 @@ describe("cardDrawPlayerScreen", () => {
   it("offers the open card until an answer is recorded", () => {
     assert.deepEqual(
       cardDrawPlayerScreen(snapshot("open", {}), "active"),
-      { stage: "open", answer: null, result: null },
+      { stage: "open", answer: null, result: null, standings: null },
     );
     assert.deepEqual(
       cardDrawPlayerScreen(snapshot("open", { submittedAnswer: "Quillhaven" }), "active"),
-      { stage: "submitted", answer: "Quillhaven", result: null },
+      { stage: "submitted", answer: "Quillhaven", result: null, standings: null },
     );
   });
 
   it("treats a pass as an answer on record", () => {
     assert.deepEqual(
       cardDrawPlayerScreen(snapshot("open", { submittedAnswer: "" }), "active"),
-      { stage: "submitted", answer: "", result: null },
+      { stage: "submitted", answer: "", result: null, standings: null },
     );
   });
 
@@ -56,7 +56,7 @@ describe("cardDrawPlayerScreen", () => {
     const behind = snapshot("open", {});
     assert.deepEqual(
       cardDrawPlayerScreen(behind, "active", { roundId: 7, submittedAnswer: "Odessa Plumtree" }),
-      { stage: "submitted", answer: "Odessa Plumtree", result: null },
+      { stage: "submitted", answer: "Odessa Plumtree", result: null, standings: null },
     );
     // A receipt for an earlier card says nothing about this one.
     assert.equal(cardDrawPlayerScreen(behind, "active", { roundId: 6, submittedAnswer: "Mossford" }).stage, "open");
@@ -70,11 +70,11 @@ describe("cardDrawPlayerScreen", () => {
   it("is locked once the host locks, whatever was sent", () => {
     assert.deepEqual(
       cardDrawPlayerScreen(snapshot("locked", { submittedAnswer: "Quillhaven" }), "active"),
-      { stage: "locked", answer: "Quillhaven", result: null },
+      { stage: "locked", answer: "Quillhaven", result: null, standings: null },
     );
     assert.deepEqual(
       cardDrawPlayerScreen(snapshot("locked", { submittedAnswer: "" }), "active"),
-      { stage: "locked", answer: "", result: null },
+      { stage: "locked", answer: "", result: null, standings: null },
     );
   });
 
@@ -92,19 +92,38 @@ describe("cardDrawPlayerScreen", () => {
   it("shows the player's own award and total at the reveal", () => {
     assert.deepEqual(
       cardDrawPlayerScreen(snapshot("revealed", { submittedAnswer: "Quillhaven", result: { points: 1, totalScore: 2 } }), "active"),
-      { stage: "revealed", answer: "Quillhaven", result: { points: 1, totalScore: 2 } },
+      { stage: "revealed", answer: "Quillhaven", result: { points: 1, totalScore: 2 }, standings: null },
     );
     // Revealed, but this player was not scored (joined after the lock, say).
     assert.deepEqual(
       cardDrawPlayerScreen(snapshot("revealed", { submittedAnswer: "" }), "active"),
-      { stage: "revealed", answer: "", result: null },
+      { stage: "revealed", answer: "", result: null, standings: null },
     );
+  });
+
+  it("shows the standings only once the card is revealed", () => {
+    const standings = [
+      { rank: 1, name: "Marigold Fenwick", points: 3, isYou: false },
+      { rank: 2, name: "Thaddeus Quill", points: 1, isYou: true },
+    ];
+    const revealed = cardDrawPlayerScreen(
+      snapshot("revealed", { submittedAnswer: "Quillhaven", result: { points: 0, totalScore: 1 }, standings }),
+      "active",
+    );
+    assert.deepEqual(revealed.standings, standings);
+    // A snapshot that carries standings in any other phase never shows them.
+    for (const phase of ["open", "locked", "waiting_for_draw"]) {
+      assert.equal(cardDrawPlayerScreen(snapshot(phase, { submittedAnswer: "Quillhaven", standings }), "active").standings, null, phase);
+    }
+    assert.equal(cardDrawPlayerScreen(snapshot("revealed", { standings }), "completed").standings, null);
+    // An older server sends none: the screen simply has no standings.
+    assert.equal(cardDrawPlayerScreen(snapshot("revealed", { submittedAnswer: "" }), "active").standings, null);
   });
 
   it("goes back to waiting when the host draws the next card", () => {
     assert.deepEqual(
       cardDrawPlayerScreen(snapshot("waiting_for_draw", null), "active", { roundId: 7, submittedAnswer: "Quillhaven" }),
-      { stage: "waiting", answer: null, result: null },
+      { stage: "waiting", answer: null, result: null, standings: null },
     );
   });
 
@@ -112,13 +131,13 @@ describe("cardDrawPlayerScreen", () => {
     const next = snapshot("open", { roundId: 8 });
     assert.deepEqual(
       cardDrawPlayerScreen(next, "active", { roundId: 7, submittedAnswer: "Quillhaven" }),
-      { stage: "open", answer: null, result: null },
+      { stage: "open", answer: null, result: null, standings: null },
     );
   });
 
   it("is completed once the game is over, whatever the last snapshot said", () => {
     for (const held of [null, snapshot("revealed", { result: { points: 1, totalScore: 1 } }), snapshot("open", {})]) {
-      assert.deepEqual(cardDrawPlayerScreen(held, "completed"), { stage: "completed", answer: null, result: null });
+      assert.deepEqual(cardDrawPlayerScreen(held, "completed"), { stage: "completed", answer: null, result: null, standings: null });
     }
   });
 

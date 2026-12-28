@@ -17,6 +17,7 @@ import {
 } from "@workspace/card-draw-sync";
 import { formatCardNumber } from "@workspace/card-draw-setup";
 import { CardDrawPredictionPicker } from "./CardDrawPredictionPicker";
+import { CardDrawStandings } from "./CardDrawStandings";
 
 type Props = {
   /** The player's live view of the game, from useCardDrawPlayerSync. */
@@ -435,6 +436,8 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
             )}
             <p className="text-muted-foreground text-sm">{COPY.cardDrawPlay.revealedBody}</p>
           </div>
+          {/* Everyone's totals after this card: names, points and ranks only. */}
+          {screen.standings && <CardDrawStandings lines={screen.standings} />}
         </div>
       );
       break;

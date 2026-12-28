@@ -934,6 +934,16 @@ export const COPY = {
     /** The player's own running total, shown only once a card is revealed. */
     total:           (points: number) => `Your total: ${points} ${points === 1 ? 'point' : 'points'}`,
     revealedBody:    'Waiting for the host to draw the next card.',
+    // ── Standings, under a revealed card ──
+    /** Heading of the standings on a player's phone. */
+    standingsTitle:  'Standings',
+    /** A player's total in the standings. */
+    standingsPoints: (points: number) => `${points} ${points === 1 ? 'pt' : 'pts'}`,
+    /** Beside the player's own name in the standings. */
+    standingsYou:    'You',
+    /** Read aloud for one line of the standings. */
+    standingsLine:   (rank: number, name: string, points: number) =>
+                       `${rank}. ${name}, ${points} ${points === 1 ? 'point' : 'points'}`,
     /** The answer did not reach the server. */
     sendFailedTitle: "Your answer wasn't sent",
     sendFailedBody:  'Check your connection, then try again.',

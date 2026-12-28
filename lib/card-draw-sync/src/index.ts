@@ -422,10 +422,15 @@ export type CardDrawPlayerScreenSnapshot = {
     result: { points: number; totalScore: number } | null;
     /** Set only for a dare or story card. */
     performance?: { performerName: string | null; isPerformer: boolean } | null;
+    /** Everyone's name, total and rank, in rank order. Set only once the card is revealed. */
+    standings?: CardDrawPlayerStandingLine[] | null;
   } | null;
   /** Set once every regular card has been played in a deck that has a grand finale. */
   finale?: { started: boolean } | null;
 };
+
+/** One line of the standings on a player's phone. */
+export type CardDrawPlayerStandingLine = { rank: number; name: string; points: number; isYou: boolean };
 
 export type CardDrawPlayerStage =
   /** Nothing from the server yet. */
@@ -458,6 +463,8 @@ export type CardDrawPlayerScreen = {
   answer: string | null;
   /** This player's own award and total. Only ever set once the card is revealed. */
   result: { points: number; totalScore: number } | null;
+  /** The standings after this card, in rank order. Only ever set once the card is revealed. */
+  standings: CardDrawPlayerStandingLine[] | null;
 };
 
 /**
@@ -471,28 +478,28 @@ export function cardDrawPlayerScreen(
   gameStatus: string | undefined,
   receipt: CardDrawRecorded | null = null,
 ): CardDrawPlayerScreen {
-  if (gameStatus === "completed") return { stage: "completed", answer: null, result: null };
-  if (!snapshot) return { stage: "loading", answer: null, result: null };
+  if (gameStatus === "completed") return { stage: "completed", answer: null, result: null, standings: null };
+  if (!snapshot) return { stage: "loading", answer: null, result: null, standings: null };
 
   const round = snapshot.round;
   if (!round || snapshot.phase === "waiting_for_draw") {
     // Between cards. With every regular card done, the finale takes over.
-    if (snapshot.finale) return { stage: snapshot.finale.started ? "finale" : "finale_ready", answer: null, result: null };
-    return { stage: "waiting", answer: null, result: null };
+    if (snapshot.finale) return { stage: snapshot.finale.started ? "finale" : "finale_ready", answer: null, result: null, standings: null };
+    return { stage: "waiting", answer: null, result: null, standings: null };
   }
 
   const answer = round.submittedAnswer
     ?? (receipt && receipt.roundId === round.roundId ? receipt.submittedAnswer : null);
 
-  if (snapshot.phase === "revealed") return { stage: "revealed", answer, result: round.result };
+  if (snapshot.phase === "revealed") return { stage: "revealed", answer, result: round.result, standings: round.standings ?? null };
   // A dare or story card is never answered or locked: it waits for the host's award.
   if (round.performance && (snapshot.phase === "open" || snapshot.phase === "locked")) {
-    return { stage: "performing", answer: null, result: null };
+    return { stage: "performing", answer: null, result: null, standings: null };
   }
-  if (snapshot.phase === "locked") return { stage: "locked", answer, result: null };
-  if (snapshot.phase === "open") return { stage: answer === null ? "open" : "submitted", answer, result: null };
+  if (snapshot.phase === "locked") return { stage: "locked", answer, result: null, standings: null };
+  if (snapshot.phase === "open") return { stage: answer === null ? "open" : "submitted", answer, result: null, standings: null };
   // A phase this app does not know: show nothing that could be acted on.
-  return { stage: "waiting", answer: null, result: null };
+  return { stage: "waiting", answer: null, result: null, standings: null };
 }
 
 /** How a recorded answer is shown back to the player who sent it. */

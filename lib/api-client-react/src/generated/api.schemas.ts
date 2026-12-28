@@ -784,6 +784,21 @@ export interface CardDrawPlayerRound {
   prediction: CardDrawPlayerPrediction | null;
   performance: CardDrawPlayerPerformance | null;
   result: CardDrawPlayerResult | null;
+  /**
+   * Every player's name, total and rank, in rank order. Null until the host reveals the card.
+   * @nullable
+   */
+  standings: CardDrawPlayerStanding[] | null;
+}
+
+/**
+ * One line of the standings as a player's phone shows them once a card is revealed. A name, a total and a rank; never an id or anything anyone answered.
+ */
+export interface CardDrawPlayerStanding {
+  rank: number;
+  name: string;
+  points: number;
+  isYou: boolean;
 }
 
 /**

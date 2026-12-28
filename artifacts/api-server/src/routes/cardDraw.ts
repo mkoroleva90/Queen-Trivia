@@ -600,10 +600,12 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
 }
 
 /**
- * One player's screen: the prompt and their own response, nothing about
- * anyone else. A player who sent nothing before the lock is shown as having
+ * One player's screen: the prompt and their own response, and nothing anyone
+ * else sent. A player who sent nothing before the lock is shown as having
  * passed. Once the host has revealed the card it also carries the player's
- * own award for it and their own total — never the official answer.
+ * own award for it, their own total, and the standings — every player's
+ * name, total and rank, as on the shared screen. Never the official answer,
+ * and never what another player answered.
  */
 async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<CardDrawPlayerView> {
   const [state] = await tx
@@ -658,6 +660,27 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
         ))
     : [];
 
+  // Only after Reveal: the standings, as the shared screen has them. A name,
+  // a total and a rank for each player — no ids, and nothing anyone answered.
+  const standings = active?.round.revealedAt
+    ? rankCardDrawStandings(await tx
+        .select({
+          userId: gameParticipantsTable.userId,
+          userName: usersTable.name,
+          totalPoints: gameParticipantsTable.totalScore,
+        })
+        .from(gameParticipantsTable)
+        .innerJoin(usersTable, eq(gameParticipantsTable.userId, usersTable.id))
+        .where(eq(gameParticipantsTable.gameId, gameId))
+        .orderBy(asc(gameParticipantsTable.joinedAt), asc(gameParticipantsTable.id)))
+        .map((line) => ({
+          rank: line.rank,
+          name: line.userName,
+          points: line.totalPoints,
+          isYou: line.userId === userId,
+        }))
+    : null;
+
   return CardDrawPlayerViewSchema.parse(toJsonSafe({
     gameId,
     revision: state?.revision ?? 0,
@@ -684,6 +707,7 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
               }
             : null,
           result: award ? { points: award.points, totalScore: award.totalScore } : null,
+          standings,
         }
       : null,
     finale: finale && (finale.ready || finale.startedAt !== null)

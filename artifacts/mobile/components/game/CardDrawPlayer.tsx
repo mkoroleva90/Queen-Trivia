@@ -21,6 +21,7 @@ import { formatCardNumber } from '@workspace/card-draw-setup';
 import { Text } from '@/components/ThemedText';
 import { useColors } from '@/hooks/useColors';
 import { CardDrawPredictionPicker } from './CardDrawPredictionPicker';
+import { CardDrawStandings } from './CardDrawStandings';
 
 type Props = {
   /** The player's live view of the game, from useCardDrawPlayerSync. */
@@ -371,6 +372,8 @@ export function CardDrawPlayer({ sync, gameStatus, image, renderInput }: Props) 
             )}
             <Text style={[styles.panelBody, { color: colors.mutedForeground }]}>{COPY.cardDrawPlay.revealedBody}</Text>
           </View>
+          {/* Everyone's totals after this card: names, points and ranks only. */}
+          {screen.standings && <CardDrawStandings lines={screen.standings} />}
         </>
       );
       break;

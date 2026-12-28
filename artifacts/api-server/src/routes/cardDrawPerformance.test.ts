@@ -473,9 +473,13 @@ describe("Card Draw — dare and story cards for a table of five", () => {
     assert.deepEqual(forJuniper.round.result, { points: 0, totalScore: 0 });
     // Nothing else about another player — their id, total or rank — reaches a phone.
     const keys = allKeys(forJuniper);
-    for (const hidden of ["performerUserId", "userId", "results", "standings", "totalPoints", "isCorrect", "correctAnswer"]) {
+    for (const hidden of ["performerUserId", "userId", "userName", "results", "totalPoints", "isCorrect", "correctAnswer"]) {
       assert.equal(keys.has(hidden), false, `"${hidden}" was sent to a phone`);
     }
+    // Once the card is awarded every phone has the standings: names, totals and ranks.
+    const lines = forJuniper.round.standings as Array<{ rank: number; name: string; points: number; isYou: boolean }>;
+    assert.deepEqual(lines[0], { rank: 1, name: thaddeus.name, points: 4, isYou: false });
+    assert.deepEqual(lines.filter((line) => line.isYou).map((line) => [line.name, line.points]), [[juniper.name, 0]]);
   });
 
   it("puts the dare away and will not open it again", async () => {
