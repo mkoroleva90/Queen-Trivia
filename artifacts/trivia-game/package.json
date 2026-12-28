@@ -52,6 +52,7 @@
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "@workspace/api-client-react": "workspace:*",
+    "@workspace/card-draw-import": "workspace:*",
     "@workspace/card-draw-setup": "workspace:*",
     "@workspace/card-draw-sync": "workspace:*",
     "@workspace/copy": "workspace:*",

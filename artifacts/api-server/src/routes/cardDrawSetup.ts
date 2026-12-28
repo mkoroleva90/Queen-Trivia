@@ -67,7 +67,7 @@ import {
 
 const router: IRouter = Router();
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** A request that was understood and turned down, with the wording to show. */
 export type CardDrawSetupRefusal = {
@@ -78,7 +78,7 @@ export type CardDrawSetupRefusal = {
   extra?: Record<string, unknown>;
 };
 
-function refuse(status: number, code: string, error: string, extra?: Record<string, unknown>): CardDrawSetupRefusal {
+export function refuse(status: number, code: string, error: string, extra?: Record<string, unknown>): CardDrawSetupRefusal {
   return { cardDrawRefusal: true, status, code, error, ...(extra ? { extra } : {}) };
 }
 
@@ -91,7 +91,7 @@ const SNAPSHOT = { isolationLevel: "repeatable read", accessMode: "read only" } 
 
 // ── The deck ─────────────────────────────────────────────────────────────────
 
-async function isDeckFrozen(tx: Tx, gameId: number): Promise<boolean> {
+export async function isDeckFrozen(tx: Tx, gameId: number): Promise<boolean> {
   const [state] = await tx
     .select({ deckFrozenAt: cardDrawGamesTable.deckFrozenAt })
     .from(cardDrawGamesTable)
@@ -118,7 +118,7 @@ async function readCards(tx: Tx, gameId: number): Promise<Array<{ id: number; ca
  * answers, only while the deck can still be changed: once the game is live
  * its screen is shared with the room, and unplayed cards stay unseen.
  */
-async function readDeck(
+export async function readDeck(
   tx: Tx,
   game: { id: number; status: string; playMode: string },
 ): Promise<CardDrawDeck> {

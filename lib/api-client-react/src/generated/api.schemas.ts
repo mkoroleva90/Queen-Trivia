@@ -929,6 +929,41 @@ export interface CardDrawDeckInput {
   cards: CardDrawDeckCard[];
 }
 
+export type CardDrawImportCardInputFormat = typeof CardDrawImportCardInputFormat[keyof typeof CardDrawImportCardInputFormat];
+
+
+export const CardDrawImportCardInputFormat = {
+  multiple_choice: 'multiple_choice',
+  write_in: 'write_in',
+  ordering: 'ordering',
+  prediction: 'prediction',
+  volunteer_scene: 'volunteer_scene',
+} as const;
+
+/**
+ * One card of an imported deck, as the host confirmed it. Every answer key in it was given by the host. correctChoice is the position of the right choice of a multiple-choice card, acceptedAnswer and aliases are the accepted texts of a fill-in card, and orderConfirmed says the choices of an ordering card are listed in the correct order.
+ */
+export interface CardDrawImportCardInput {
+  cardNumber: number;
+  format: CardDrawImportCardInputFormat;
+  prompt: string;
+  choices: string[];
+  /** @nullable */
+  correctChoice: number | null;
+  acceptedAnswer: string;
+  aliases: string[];
+  orderConfirmed: boolean;
+  scene: string;
+}
+
+/**
+ * A whole deck read from a CSV on the host's device and confirmed by the host, for a draft game that has no questions yet. The file itself is never sent. Saved all together or not at all.
+ */
+export interface CardDrawImportInput {
+  templateId: string;
+  cards: CardDrawImportCardInput[];
+}
+
 export interface CardDrawLobbyPlayer {
   participantId: number;
   userId: number;

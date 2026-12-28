@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { COPY } from "@workspace/copy";
-import { getListGamesQueryKey, type CardDrawDeck } from "@workspace/api-client-react";
+import {
+  getListGameQuestionsQueryKey,
+  getListGamesQueryKey,
+  type CardDrawDeck,
+} from "@workspace/api-client-react";
 import {
   checkDeckDraft,
   draftFromCards,
@@ -20,6 +24,7 @@ import {
   saveCardDrawDeck,
   useCardDrawAvailability,
 } from "@/lib/cardDrawSetupApi";
+import { CardDrawImportDialog } from "./CardDrawImportDialog";
 
 type Props = {
   game: { id: number; playMode?: string };
@@ -51,6 +56,7 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   // A question was added, changed or removed in the editor.
   useEffect(() => {
@@ -132,6 +138,40 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
           />
         )}
       </div>
+
+      {/* A whole deck can be brought in once, while the draft has no questions yet. */}
+      {deck.editable && availability.setup && deck.questions.length === 0 && deck.cards.length === 0 && (
+        <div
+          className="flex flex-wrap items-center gap-3 rounded-xl border border-[#1b2740] bg-[#0f1724] p-3"
+          data-testid="card-draw-import-entry"
+        >
+          <div className="mr-auto min-w-0">
+            <p className="text-sm font-bold text-white">{COPY.cardDrawImport.entryTitle}</p>
+            <p className="text-sm text-[#9aa6bc]">{COPY.cardDrawImport.entryDesc}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="rounded-lg border-[1.5px] border-[#19d2ed] px-4 py-2 text-sm font-bold text-[#19d2ed] transition hover:brightness-110"
+          >
+            {COPY.cardDrawImport.entryBtn}
+          </button>
+        </div>
+      )}
+      {importOpen && (
+        <CardDrawImportDialog
+          gameId={game.id}
+          onClose={() => setImportOpen(false)}
+          onImported={(saved, cardCount) => {
+            queryClient.setQueryData(cardDrawDeckKey(game.id), saved);
+            queryClient.invalidateQueries({ queryKey: getListGameQuestionsQueryKey(game.id) });
+            queryClient.invalidateQueries({ queryKey: getListGamesQueryKey() });
+            setDirty(false);
+            setImportOpen(false);
+            toast({ title: COPY.cardDrawImport.saved(cardCount) });
+          }}
+        />
+      )}
 
       {deck.enabled && deck.editable && (
         <>

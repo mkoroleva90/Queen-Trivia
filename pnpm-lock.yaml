@@ -121,6 +121,9 @@ importers:
       '@workspace/api-zod':
         specifier: workspace:*
         version: link:../../lib/api-zod
+      '@workspace/card-draw-import':
+        specifier: workspace:*
+        version: link:../../lib/card-draw-import
       '@workspace/copy':
         specifier: workspace:*
         version: link:../../lib/copy
@@ -297,6 +300,9 @@ importers:
       '@workspace/api-client-react':
         specifier: workspace:*
         version: link:../../lib/api-client-react
+      '@workspace/card-draw-import':
+        specifier: workspace:*
+        version: link:../../lib/card-draw-import
       '@workspace/card-draw-setup':
         specifier: workspace:*
         version: link:../../lib/card-draw-setup
@@ -717,6 +723,9 @@ importers:
       '@workspace/api-client-react':
         specifier: workspace:*
         version: link:../../lib/api-client-react
+      '@workspace/card-draw-import':
+        specifier: workspace:*
+        version: link:../../lib/card-draw-import
       '@workspace/card-draw-setup':
         specifier: workspace:*
         version: link:../../lib/card-draw-setup
@@ -825,6 +834,8 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 3.25.76
+
+  lib/card-draw-import: {}
 
   lib/card-draw-setup:
     dependencies:

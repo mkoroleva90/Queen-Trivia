@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Switch, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { COPY } from '@workspace/copy';
-import { getListGamesQueryKey, type CardDrawDeck } from '@workspace/api-client-react';
+import {
+  getListGameQuestionsQueryKey,
+  getListGamesQueryKey,
+  type CardDrawDeck,
+} from '@workspace/api-client-react';
 import {
   checkDeckDraft,
   draftFromCards,
@@ -20,6 +24,14 @@ import {
   saveCardDrawDeck,
   useCardDrawAvailability,
 } from '@/lib/cardDrawSetupApi';
+import { CardDrawImportModal } from './CardDrawImportModal';
+
+/**
+ * How many cards were just imported, by game. The editor draws this panel in
+ * a different place once a game has questions, which starts it afresh, so the
+ * confirmation is kept here until the host changes the cards.
+ */
+const justImported = new Map<number, number>();
 
 type Props = {
   game: { id: number; playMode?: string };
@@ -51,6 +63,8 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importedCount, setImportedCount] = useState<number | null>(() => justImported.get(game.id) ?? null);
 
   // A question was added, changed or removed in the editor.
   useEffect(() => {
@@ -108,6 +122,8 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
     setDraft(next);
     setDirty(true);
     setJustSaved(false);
+    justImported.delete(game.id);
+    setImportedCount(null);
     setError(null);
   };
 
@@ -136,6 +152,41 @@ export function CardDrawDeckPanel({ game, refreshKey, onOpenLobby }: Props) {
           />
         )}
       </View>
+
+      {/* A whole deck can be brought in once, while the draft has no questions yet. */}
+      {deck.editable && availability.setup && deck.questions.length === 0 && deck.cards.length === 0 && (
+        <View style={s.importEntry} testID="card-draw-import-entry">
+          <View style={{ gap: 2 }}>
+            <Text style={s.importTitle}>{COPY.cardDrawImport.entryTitle}</Text>
+            <Text style={s.muted}>{COPY.cardDrawImport.entryDesc}</Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setImportOpen(true)}
+            style={[s.lobbyBtn, { alignSelf: 'flex-start' }]}
+          >
+            <Text style={s.lobbyBtnText}>{COPY.cardDrawImport.entryBtn}</Text>
+          </Pressable>
+        </View>
+      )}
+      {importedCount !== null && (
+        <Text style={s.savedText} testID="card-draw-import-saved">{COPY.cardDrawImport.saved(importedCount)}</Text>
+      )}
+      {importOpen && (
+        <CardDrawImportModal
+          gameId={game.id}
+          onClose={() => setImportOpen(false)}
+          onImported={(saved, cardCount) => {
+            queryClient.setQueryData(cardDrawDeckKey(game.id), saved);
+            queryClient.invalidateQueries({ queryKey: getListGameQuestionsQueryKey(game.id) });
+            queryClient.invalidateQueries({ queryKey: getListGamesQueryKey() });
+            setDirty(false);
+            setImportOpen(false);
+            justImported.set(game.id, cardCount);
+            setImportedCount(cardCount);
+          }}
+        />
+      )}
 
       {deck.enabled && deck.editable && (
         <>
@@ -241,6 +292,15 @@ const s = StyleSheet.create({
   title: { fontSize: 16, fontFamily: 'Manrope_700Bold', color: '#ffffff' },
   muted: { fontSize: 13, lineHeight: 18, color: '#9aa6bc' },
   note: { fontSize: 13, lineHeight: 18, color: '#c5ccda' },
+  importEntry: {
+    borderWidth: 1,
+    borderColor: '#1b2740',
+    backgroundColor: '#0f1724',
+    borderRadius: 12,
+    padding: 12,
+    gap: 10,
+  },
+  importTitle: { fontSize: 14, fontFamily: 'Manrope_700Bold', color: '#ffffff' },
   row: {
     borderWidth: 1,
     borderColor: '#1b2740',

@@ -9,6 +9,7 @@ import {
   type CardDrawAvailability,
   type CardDrawDeck,
   type CardDrawDeckInput,
+  type CardDrawImportInput,
   type CardDrawLobby,
 } from '@workspace/api-client-react';
 import * as storage from '@/lib/storage';
@@ -40,6 +41,18 @@ export async function saveCardDrawDeck(gameId: number, deck: CardDrawDeckInput):
     method: 'PUT',
     headers: await hostHeaders(),
     body: JSON.stringify(deck),
+  });
+}
+
+/**
+ * Save a whole deck the host read from a CSV and confirmed. Only the cards
+ * are sent, never the file. The server saves all of them or none.
+ */
+export async function importCardDrawDeck(gameId: number, body: CardDrawImportInput): Promise<CardDrawDeck> {
+  return customFetch<CardDrawDeck>(`/api/games/${gameId}/card-draw/import`, {
+    method: 'POST',
+    headers: await hostHeaders(),
+    body: JSON.stringify(body),
   });
 }
 

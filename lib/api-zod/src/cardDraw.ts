@@ -4,6 +4,7 @@ import type {
   CardDrawDeck,
   CardDrawDeckInput,
   CardDrawHostView,
+  CardDrawImportInput,
   CardDrawLobby,
   CardDrawPlayerView,
   CardDrawSubmissionAck,
@@ -306,6 +307,35 @@ export const CardDrawDeckBody = zod.object({
   }).strict()).max(CARD_DRAW_DECK_BODY_MAX_CARDS),
 }).strict();
 
+/** Longest text, and most choices or aliases, an import request may carry for one card. */
+export const CARD_DRAW_IMPORT_BODY_MAX_TEXT = 2000;
+export const CARD_DRAW_IMPORT_BODY_MAX_LIST = 20;
+
+/**
+ * POST /api/games/:gameId/card-draw/import — a whole deck the host read from
+ * a CSV on their own device and confirmed, for a draft game with no questions
+ * yet. The file is never sent: only these cards are.
+ *
+ * The limits here only keep the request a sensible size. Whether each card
+ * has what its format needs, and whether the numbers are the template's, is
+ * decided by the shared import rules (@workspace/card-draw-import), which the
+ * server runs on every card before saving all of them or none.
+ */
+export const CardDrawImportBody = zod.object({
+  templateId: zod.string().min(1).max(64),
+  cards: zod.array(zod.object({
+    cardNumber: zod.number().int(),
+    format: zod.enum(["multiple_choice", "write_in", "ordering", "prediction", "volunteer_scene"]),
+    prompt: zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT),
+    choices: zod.array(zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT)).max(CARD_DRAW_IMPORT_BODY_MAX_LIST),
+    correctChoice: zod.number().int().nullable(),
+    acceptedAnswer: zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT),
+    aliases: zod.array(zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT)).max(CARD_DRAW_IMPORT_BODY_MAX_LIST),
+    orderConfirmed: zod.boolean(),
+    scene: zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT),
+  }).strict()).min(1).max(CARD_DRAW_DECK_BODY_MAX_CARDS),
+}).strict();
+
 /** GET /api/games/:gameId/card-draw/lobby — who has joined, and no answers. */
 export const CardDrawLobbySchema = zod.object({
   gameId: zod.number().int(),
@@ -347,10 +377,12 @@ const availabilityMatchesGeneratedType: Same<
 > = true;
 const deckMatchesGeneratedType: Same<zod.infer<typeof CardDrawDeckSchema>, CardDrawDeck> = true;
 const deckBodyMatchesGeneratedType: Same<zod.infer<typeof CardDrawDeckBody>, CardDrawDeckInput> = true;
+const importBodyMatchesGeneratedType: Same<zod.infer<typeof CardDrawImportBody>, CardDrawImportInput> = true;
 const lobbyMatchesGeneratedType: Same<zod.infer<typeof CardDrawLobbySchema>, CardDrawLobby> = true;
 void availabilityMatchesGeneratedType;
 void deckMatchesGeneratedType;
 void deckBodyMatchesGeneratedType;
+void importBodyMatchesGeneratedType;
 void lobbyMatchesGeneratedType;
 void playerViewMatchesGeneratedType;
 void submissionAckMatchesGeneratedType;
