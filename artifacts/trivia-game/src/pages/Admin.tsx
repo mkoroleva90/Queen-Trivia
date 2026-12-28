@@ -1882,7 +1882,9 @@ const handleSubmit = async (e: React.FormEvent) => {
     queryClient.invalidateQueries({ queryKey: getListGamesQueryKey() });
    }
    setWorking(false);
-   onCreated(game, { addQuestion: true });
+   // A Card Draw game opens on its cards, where a whole deck can be imported:
+   // a blank question form would open over that. Any other game opens the form.
+   onCreated(game, { addQuestion: !(cardDraw && cardDrawAvailability.setup) });
    return;
   }
   if (openTdbMode === null) { setWorking(false); return; }

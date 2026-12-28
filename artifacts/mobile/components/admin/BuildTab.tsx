@@ -490,8 +490,11 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
       const game = await createGame.mutateAsync({
         data: { topic: topic.trim(), difficulty: 'medium', createdByAdmin: true },
       });
+      // A Card Draw game opens on its cards, where a whole deck can be imported:
+      // a blank question form would open over that. Any other game opens the form.
+      const openOnCards = cardDraw && cardDrawAvailability.setup;
       // This path goes straight to the editor, so the Card Draw choice is saved here.
-      if (cardDraw && cardDrawAvailability.setup) {
+      if (openOnCards) {
         await setCardDrawEnabled(game.id, true)
           .catch(() => Alert.alert(COPY.common.error, COPY.cardDrawSetup.enableFailed));
       }
@@ -501,7 +504,7 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
       setWorkingGameId(game.id);
       setShowQuestionReview(true);
       setStep('review');
-      router.push(`/admin/${game.id}?add=1`);
+      router.push(openOnCards ? `/admin/${game.id}` : `/admin/${game.id}?add=1`);
     } catch (err) {
       const msg = extractApiError(err, COPY.build.error.createGame);
       if (msg.toLowerCase().includes('free plan') || msg.toLowerCase().includes('upgrade')) {
