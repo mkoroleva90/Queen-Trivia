@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { ReportDialog } from "@/components/ReportDialog";
 import { COPY, buildShareText } from "@workspace/copy";
-import { isCardDrawPerformanceType } from "@workspace/card-draw-setup";
+import { isCardDrawPerformanceType, questionPointsShown } from "@workspace/card-draw-setup";
 import { formatCorrectAnswer } from "@/components/admin/QuestionBreakdown";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -442,7 +442,7 @@ export default function Results() {
                               {q.questionText}
                             </p>
                             <p className="text-[11px] text-muted-foreground mt-1">
-                              {QUESTION_TYPE_LABELS[q.questionType] ?? q.questionType} · {COPY.gameplay.ptsLine(q.points)}
+                              {QUESTION_TYPE_LABELS[q.questionType] ?? q.questionType} · {COPY.gameplay.ptsLine(questionPointsShown(results?.game.playMode, q))}
                               {stat?.percentCorrect != null && !performance && (
                                 <>{COPY.results.gotItRightSuffix(stat.percentCorrect)}</>
                               )}

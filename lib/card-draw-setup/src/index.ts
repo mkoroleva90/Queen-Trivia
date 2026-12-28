@@ -214,3 +214,24 @@ export function questionTypesOffered<T extends string>(all: readonly T[], cardDr
   return all.filter((type) => type === current
     || (cardDraw ? CARD_DRAW_CARD_TYPES.includes(type) : !CARD_DRAW_ONLY_TYPES.includes(type)));
 }
+
+// ── Points ───────────────────────────────────────────────────────────────────
+
+/** What a trivia or predict card scores in a Card Draw game. */
+export const CARD_DRAW_CARD_POINTS = 1;
+
+/** The most a dare or story card can earn in a Card Draw game: the host gives from 0 to this. */
+export const CARD_DRAW_PERFORMANCE_CARD_POINTS = 5;
+
+/**
+ * The points to show for a question. A Card Draw game scores every card its
+ * own way (one point, or up to five for a dare or a story), whatever points
+ * the question was written with. Any other game shows the question's own.
+ */
+export function questionPointsShown(
+  playMode: string | null | undefined,
+  question: { questionType: string; points: number },
+): number {
+  if (playMode !== "card_draw") return question.points;
+  return isCardDrawPerformanceType(question.questionType) ? CARD_DRAW_PERFORMANCE_CARD_POINTS : CARD_DRAW_CARD_POINTS;
+}

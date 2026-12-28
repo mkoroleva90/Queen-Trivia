@@ -26,7 +26,7 @@ import { API_BASE_URL } from '@/lib/apiBase';
 import { getItem } from '@/lib/storage';
 import { ADMIN_TOKEN_KEY } from '@/context/AdminAuthContext';
 import { COPY, buildShareText } from '@workspace/copy';
-import { isCardDrawPerformanceType } from '@workspace/card-draw-setup';
+import { isCardDrawPerformanceType, questionPointsShown } from '@workspace/card-draw-setup';
 import { ReportModal } from '@/components/ReportModal';
 
 const RANK_COLORS = ['#ff0080', '#00ddff', '#8b5cf6', '#22c55e', '#f97316'];
@@ -419,7 +419,7 @@ export default function ResultsScreen() {
 
                       {/* ── Question meta: type · points · % got it right ── */}
                       <Text style={[styles.qMeta, { color: colors.mutedForeground }]}>
-                        {QUESTION_TYPE_LABELS[q.questionType] ?? q.questionType} · {q.points} pts
+                        {QUESTION_TYPE_LABELS[q.questionType] ?? q.questionType} · {COPY.gameplay.ptsLine(questionPointsShown(results?.game.playMode, q))}
                         {stat && stat.percentCorrect !== null && stat.totalAnswered > 0 && !performance
                           ? COPY.results.gotItRightSuffix(stat.percentCorrect)
                           : ''}

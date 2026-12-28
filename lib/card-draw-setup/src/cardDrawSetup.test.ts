@@ -20,6 +20,7 @@ import {
   CARD_DRAW_CARD_TYPES,
   isCardDrawPerformanceType,
   questionTypesOffered,
+  questionPointsShown,
 } from "./index.ts";
 
 const LIMITS = { maxCards: 18, maxCardNumber: 99 };
@@ -247,6 +248,22 @@ describe("the question types an editor offers", () => {
     assert.equal(isCardDrawPerformanceType("story"), true);
     for (const type of ["multiple_choice", "write_in", "prediction", "ordering", "", "Dare"]) {
       assert.equal(isCardDrawPerformanceType(type), false, type);
+    }
+  });
+
+  it("shows what a card is worth in Card Draw, whatever points the question was written with", () => {
+    for (const type of ["multiple_choice", "write_in", "prediction"]) {
+      assert.equal(questionPointsShown("card_draw", { questionType: type, points: 10 }), 1, type);
+    }
+    for (const type of ["dare", "story"]) {
+      assert.equal(questionPointsShown("card_draw", { questionType: type, points: 10 }), 5, type);
+    }
+  });
+
+  it("shows a question's own points in every other game", () => {
+    for (const playMode of ["self_paced", undefined, null, ""]) {
+      assert.equal(questionPointsShown(playMode, { questionType: "multiple_choice", points: 10 }), 10);
+      assert.equal(questionPointsShown(playMode, { questionType: "ordering", points: 15 }), 15);
     }
   });
 });

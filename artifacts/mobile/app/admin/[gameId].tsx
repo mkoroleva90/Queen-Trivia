@@ -46,7 +46,7 @@ import { ADMIN_TOKEN_KEY } from '@/context/AdminAuthContext';
 import { useColors } from '@/hooks/useColors';
 import { API_BASE_URL } from '@/lib/apiBase';
 import { COPY } from '@workspace/copy';
-import { isCardDrawPerformanceType, questionTypesOffered } from '@workspace/card-draw-setup';
+import { isCardDrawPerformanceType, questionPointsShown, questionTypesOffered } from '@workspace/card-draw-setup';
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from '@/components/admin/OpenTdbQuestionMixSelector';
 import { CardDrawDeckPanel } from '@/components/admin/CardDrawDeckPanel';
 import { useCardDrawFinaleQuestionId } from '@/lib/cardDrawSetupApi';
@@ -1103,14 +1103,21 @@ function QuestionFormModal({
 
           {/* Points & Source */}
           <Text style={[s.fieldLabel, { color: colors.mutedForeground }]}>{COPY.questionEditor.pointsLabel}</Text>
-          <TextInput
-            style={[s.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border, width: 120 }]}
-            value={form.points}
-            onChangeText={(v) => set('points', v)}
-            keyboardType="numeric"
-            placeholder="10"
-            placeholderTextColor={colors.mutedForeground}
-          />
+          {allowPrediction ? (
+            // A Card Draw game: what a card is worth is fixed, so there is nothing to type.
+            <Text style={[s.hint, { color: colors.mutedForeground, textAlign: 'left', paddingVertical: 0 }]} testID="question-card-draw-points">
+              {COPY.questionEditor.cardDrawPointsNote(questionPointsShown('card_draw', { questionType: form.questionType, points: 0 }))}
+            </Text>
+          ) : (
+            <TextInput
+              style={[s.input, { backgroundColor: colors.card, color: colors.foreground, borderColor: colors.border, width: 120 }]}
+              value={form.points}
+              onChangeText={(v) => set('points', v)}
+              keyboardType="numeric"
+              placeholder="10"
+              placeholderTextColor={colors.mutedForeground}
+            />
+          )}
 
           <Text style={[s.fieldLabel, { color: colors.mutedForeground }]}>{COPY.questionEditor.sourceLabel}</Text>
           <TextInput
@@ -1935,6 +1942,8 @@ export default function GameDetailScreen() {
   const { data: questions, isLoading } = useListGameQuestions(gameId);
   // A Card Draw game's grand finale is never scored, so its row shows no points.
   const finaleQuestionId = useCardDrawFinaleQuestionId(game);
+  // A Card Draw game shows what each card is worth there, not the points it was written with.
+  const playMode = game?.playMode;
   const createQuestion = useCreateQuestion();
   const updateQuestion = useUpdateQuestion();
   const deleteQuestion = useDeleteQuestion();
@@ -2142,7 +2151,7 @@ export default function GameDetailScreen() {
                   {COPY.cardDrawSetup.finaleNoPoints}
                 </Text>
               ) : (
-                <Text style={[s.qPoints, { color: colors.accent }]}>{q.points}{COPY.gameplay.scorePtsSuffix}</Text>
+                <Text style={[s.qPoints, { color: colors.accent }]} testID="question-points">{questionPointsShown(playMode, q)}{COPY.gameplay.scorePtsSuffix}</Text>
               )}
               <Text style={[s.qNum, { color: colors.mutedForeground }]}>#{idx + 1}</Text>
             </View>
@@ -2179,7 +2188,7 @@ export default function GameDetailScreen() {
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [colors, deletingId, sourceFilter, finaleQuestionId],
+    [colors, deletingId, sourceFilter, finaleQuestionId, playMode],
   );
 
   // Card Draw: the opt-in and the number printed on each question's card.

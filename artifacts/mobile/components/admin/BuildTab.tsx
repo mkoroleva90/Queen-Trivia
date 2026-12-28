@@ -37,6 +37,7 @@ import { RunModeScreen, type RunMode } from '@/components/admin/RunModeScreen';
 import { JoinCodeScreen } from '@/components/admin/JoinCodeScreen';
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from '@/components/admin/OpenTdbQuestionMixSelector';
 import { COPY } from '@workspace/copy';
+import { questionPointsShown } from '@workspace/card-draw-setup';
 import { CrownMark } from '@/components/CrownMark';
 import { API_BASE_URL } from '@/lib/apiBase';
 import { setCardDrawEnabled, useCardDrawAvailability, useCardDrawFinaleQuestionId } from '@/lib/cardDrawSetupApi';
@@ -754,7 +755,7 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
   const aiQCount = questions.filter((q) => q.aiGenerated).length;
   const tdbQCount = questions.filter((q) => !q.aiGenerated && q.source === 'opentdb').length;
   const manualQCount = questions.length - aiQCount - tdbQCount;
-  const totalPoints = questions.reduce((sum, q) => sum + (q.id === finaleQuestionId ? 0 : q.points ?? 0), 0);
+  const totalPoints = questions.reduce((sum, q) => sum + (q.id === finaleQuestionId ? 0 : questionPointsShown(selectedGame?.playMode, { questionType: q.questionType, points: q.points ?? 0 })), 0);
   const sourceParts: string[] = [];
   if (aiQCount > 0) sourceParts.push(COPY.source.geminiAi);
   if (tdbQCount > 0) sourceParts.push(COPY.source.openTriviaDatabase);
@@ -1289,7 +1290,7 @@ export function BuildTab({ bottomPadding, onExitBuild }: Props) {
                             color={colors.mutedForeground}
                           />
                           <Text style={[s.qMetaText, { color: colors.mutedForeground }]}>
-                            {TYPE_LABELS[q.questionType] ?? q.questionType} · {q.id === finaleQuestionId ? COPY.cardDrawSetup.finaleNoPoints : `${q.points} ${COPY.gameplay.scorePtsSuffix}`}
+                            {TYPE_LABELS[q.questionType] ?? q.questionType} · {q.id === finaleQuestionId ? COPY.cardDrawSetup.finaleNoPoints : `${questionPointsShown(selectedGame?.playMode, q)} ${COPY.gameplay.scorePtsSuffix}`}
                             {q.aiGenerated ? COPY.build.metaAiSuffix : q.source === 'opentdb' ? COPY.build.metaOpenTdbSuffix : ''}
                           </Text>
                         </View>

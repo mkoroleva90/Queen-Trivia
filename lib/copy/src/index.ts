@@ -2153,6 +2153,8 @@ export const COPY = {
     hotspotLabel:             'Tap image to set hotspot',
     hotspotHint:              'Enter an image URL above to set the hotspot location.',
     pointsLabel:              'Points',
+    /** In place of the points box in a Card Draw game, where what a card is worth is fixed. `max` is 1, or 5 for a dare or story. */
+    cardDrawPointsNote:       (max: number) => max === 1 ? 'Worth 1 point in Card Draw.' : `Worth up to ${max} points in Card Draw. You give them during the game.`,
     sourceLabel:              'Source (optional)',
     sourcePlaceholder:        'e.g. Wikipedia — Capital cities',
     saveQuestionBtn:          'Save Question',

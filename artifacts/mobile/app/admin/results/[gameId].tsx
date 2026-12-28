@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { COPY } from '@workspace/copy';
+import { questionPointsShown } from '@workspace/card-draw-setup';
 import {
   ActivityIndicator,
   Alert,
@@ -35,7 +36,7 @@ type Participant = {
 };
 
 type GameResults = {
-  game: { id: number; topic: string; status: string; hostUserId?: number | null };
+  game: { id: number; topic: string; status: string; hostUserId?: number | null; playMode?: string };
   participants: Participant[];
   totalQuestions: number;
 };
@@ -425,7 +426,7 @@ export default function AdminResultsScreen() {
               <View key={q.id} style={[s.statCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={s.statTop}>
                   <Text style={[s.statQ, { color: colors.mutedForeground }]}>{COPY.adminResults.questionNumber(idx + 1)}</Text>
-                  <Text style={[s.statPts, { color: colors.accent }]}>{q.points}{COPY.gameplay.scorePtsSuffix}</Text>
+                  <Text style={[s.statPts, { color: colors.accent }]}>{questionPointsShown(results?.game.playMode, q)}{COPY.gameplay.scorePtsSuffix}</Text>
                 </View>
                 <Text style={[s.statText, { color: colors.foreground }]} numberOfLines={2}>
                   {q.questionText}

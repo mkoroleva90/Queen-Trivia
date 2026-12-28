@@ -19,7 +19,7 @@ import {
   type PlayerAnswerRow,
 } from "@workspace/live-tally";
 import { COPY } from "@workspace/copy";
-import { isCardDrawPerformanceType, questionTypesOffered } from "@workspace/card-draw-setup";
+import { isCardDrawPerformanceType, questionPointsShown, questionTypesOffered } from "@workspace/card-draw-setup";
 import { QuestionBreakdown } from "@/components/admin/QuestionBreakdown";
 import { AiToolsDialog } from "@/components/admin/AiToolsDialog";
 import { ImportOpenTdbDialog } from "@/components/admin/ImportOpenTdbDialog";
@@ -1287,6 +1287,12 @@ return (
   <div className="flex items-center gap-3 pt-1">
    <div className="space-y-1">
     <Label>{COPY.questionEditor.pointsLabel}</Label>
+    {allowPrediction ? (
+     // A Card Draw game: what a card is worth is fixed, so there is nothing to type.
+     <p className="text-sm text-muted-foreground" data-testid="question-card-draw-points">
+      {COPY.questionEditor.cardDrawPointsNote(questionPointsShown("card_draw", { questionType: form.questionType, points: 0 }))}
+     </p>
+    ) : (
     <Input
      type="number"
      min={1}
@@ -1294,6 +1300,7 @@ return (
      onChange={(e) => set("points", e.target.value)}
      className="w-28"
              />
+    )}
          </div>
          </div>
 
@@ -1327,6 +1334,7 @@ function SortableQuestionItem({
  onAi,
  deleteDisabled,
  isFinale,
+ shownPoints,
 }: {
  q: Question;
  index: number;
@@ -1337,6 +1345,8 @@ function SortableQuestionItem({
  deleteDisabled: boolean;
  /** This question is a Card Draw game's grand finale: it is never scored. */
  isFinale: boolean;
+ /** The points to show: in a Card Draw game, what the card is worth there. */
+ shownPoints: number;
 }) {
  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
   useSortable({ id: q.id });
@@ -1400,8 +1410,8 @@ return (
       {COPY.cardDrawSetup.finaleNoPoints}
      </span>
     ) : (
-     <span className="text-xs text-accent font-semibold flex items-center gap-0.5">
-      <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
+     <span className="text-xs text-accent font-semibold flex items-center gap-0.5" data-testid="question-points">
+      <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(shownPoints)}
      </span>
     )}
     {q.questionType !== "matching" && q.questionType !== "prediction" && !isCardDrawPerformanceType(q.questionType) && (
@@ -1504,7 +1514,7 @@ useEffect(() => {
 
 // A Card Draw game's grand finale is never scored, so it adds nothing to the total.
 const finaleQuestionId = useCardDrawFinaleQuestionId(game);
-const totalPoints = localOrder.reduce((sum, q) => sum + (q.id === finaleQuestionId ? 0 : q.points), 0);
+const totalPoints = localOrder.reduce((sum, q) => sum + (q.id === finaleQuestionId ? 0 : questionPointsShown(game.playMode, q)), 0);
 
 
 const invalidate = () => {
@@ -1750,6 +1760,7 @@ return (
            onAi={(q) => setAiMenuQuestion(q)}
            deleteDisabled={deleteQuestion.isPending}
            isFinale={q.id === finaleQuestionId}
+           shownPoints={questionPointsShown(game.playMode, q)}
           />
          ))}
       </div>
@@ -2854,7 +2865,7 @@ return (
             </span>
             ) : (
             <span className="text-xs text-accent font-semibold flex items-center gap-0.5">
-            <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
+            <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(questionPointsShown(games.find((g) => g.id === selectedGameId)?.playMode, q))}
             </span>
             )}
            </div>
@@ -4994,7 +5005,7 @@ function NewResultsSection({ games, preferredGameId }: { games: Game[]; preferre
                 </button>
               </div>
             ) : (
-              <QuestionBreakdown stats={questionStats} questions={questions} />
+              <QuestionBreakdown stats={questionStats} questions={questions} playMode={resultsData?.game?.playMode} />
             )
           )}
         </div>

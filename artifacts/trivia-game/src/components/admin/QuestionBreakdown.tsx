@@ -1,5 +1,6 @@
 import { COPY } from "@workspace/copy";
 import type { Question } from "@workspace/api-client-react";
+import { questionPointsShown } from "@workspace/card-draw-setup";
 
 /**
  * Per-question breakdown on the host's end-of-game results (web). Mirrors the
@@ -60,9 +61,12 @@ export function formatCorrectAnswer(questionType: string, correctAnswer: string)
 export function QuestionBreakdown({
   stats,
   questions,
+  playMode,
 }: {
   stats: QuestionStatRow[];
   questions: Question[];
+  /** The game's play mode: a Card Draw game shows what each card was worth there. */
+  playMode?: string;
 }) {
   const questionsById = new Map(questions.map((q) => [q.id, q]));
   return (
@@ -76,7 +80,7 @@ export function QuestionBreakdown({
           <div key={q.id} className="bg-[#0f1724] border border-[#1b2740] rounded-2xl p-4 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold tracking-widest text-[#66728a]">{COPY.adminResults.questionNumber(idx + 1)}</span>
-              <span className="text-xs font-semibold text-[#ffe500]">{q.points}{COPY.gameplay.scorePtsSuffix}</span>
+              <span className="text-xs font-semibold text-[#ffe500]">{questionPointsShown(playMode, q)}{COPY.gameplay.scorePtsSuffix}</span>
             </div>
             <p className="text-sm font-semibold text-[#eef2f8] leading-snug line-clamp-2">{q.questionText}</p>
             <div className="flex items-center gap-2">
