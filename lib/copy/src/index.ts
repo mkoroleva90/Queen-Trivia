@@ -498,6 +498,16 @@ export const COPY = {
     hostDoesNotPlay:   "The host doesn't answer in a Card Draw game.",
     /** The host tried to edit or delete a question after the game went live. */
     deckFrozen:        "This game's cards are set. Questions can't be changed now.",
+    /** The host tried to reveal a card while players can still answer it. */
+    roundNotLocked:    'Lock answers before revealing them.',
+    /** The host tried to draw the next card before revealing this one. */
+    roundNotRevealed:  'Reveal this card before drawing the next one.',
+    /** The host tried to finish while a card is open or locked. */
+    finishRoundInPlay: 'Reveal the card in play before finishing the game.',
+    /** The host tried to finish while some cards were never played. */
+    finishNeedsConfirmation: "Some cards haven't been played. Confirm to finish the game now.",
+    /** The host tried to end a live Card Draw game any other way than Finish. */
+    finishWithFinish:  'Use Finish to end a Card Draw game.',
   },
 
   /**

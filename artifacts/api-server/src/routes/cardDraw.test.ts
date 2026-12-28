@@ -3,8 +3,9 @@
  * answers: who may open and lock a card, what a player may send, what each
  * side sees, and what happens when requests arrive together.
  *
- * Revealing, scoring and closing a round are later steps. Where a test needs
- * a finished round it closes one directly in the database.
+ * Revealing, scoring and finishing are tested in cardDrawReveal.test.ts.
+ * Where a test here only needs a round out of the way, it closes one
+ * directly in the database.
  *
  * Run with:
  *   node --experimental-strip-types --test src/routes/cardDraw.test.ts
@@ -175,12 +176,16 @@ const lockRound = (host: Host, game: Game, roundId: number) =>
   asHost(host).post(`/api/games/${game.id}/card-draw/rounds/${roundId}/lock`);
 const submit = (player: Player, game: Game, roundId: number, body: object) =>
   asPlayer(player).post(`/api/games/${game.id}/card-draw/rounds/${roundId}/submissions`, body);
+const revealRound = (host: Host, game: Game, roundId: number) =>
+  asHost(host).post(`/api/games/${game.id}/card-draw/rounds/${roundId}/reveal`);
+const drawNext = (host: Host, game: Game, roundId: number) =>
+  asHost(host).post(`/api/games/${game.id}/card-draw/rounds/${roundId}/draw-next`);
 const hostView = (host: Host, game: Game) => asHost(host).get(`/api/games/${game.id}/card-draw/host`);
 const playerView = (player: Player, game: Game) => asPlayer(player).get(`/api/games/${game.id}/card-draw/player`);
 
 /**
- * Stand-in for the later reveal and close steps: finish the round in play so
- * the game is waiting for a draw again.
+ * Put the round in play out of the way without scoring it, so the game is
+ * waiting for a draw again.
  */
 async function closeRoundInPlay(gameId: number): Promise<void> {
   await pool.query(
@@ -574,11 +579,11 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
     // while a later card is in play.
     const earlier = await openCard(owner, game, 2);
     assert.equal(earlier.status, 201, JSON.stringify(earlier.body));
-    await closeRoundInPlay(game.id);
-    await pool.query(
-      "INSERT INTO card_draw_awards (game_id, round_id, user_id, points, is_correct) VALUES ($1, $2, $3, 1, TRUE)",
-      [game.id, earlier.body.round.roundId, pip.userId],
-    );
+    const earlierRoundId = earlier.body.round.roundId as number;
+    assert.equal((await submit(pip, game, earlierRoundId, { answer: "Quillhaven" })).status, 201);
+    assert.equal((await lockRound(owner, game, earlierRoundId)).status, 200);
+    assert.equal((await revealRound(owner, game, earlierRoundId)).status, 200);
+    assert.equal((await drawNext(owner, game, earlierRoundId)).status, 200);
 
     const opened = await openCard(owner, game, 7);
     assert.equal(opened.status, 201, JSON.stringify(opened.body));
@@ -600,7 +605,7 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
       assert.equal(text.includes(secret), false, `${phase} host screen must not contain "${secret}"`);
     }
     const round = body.round as Record<string, unknown>;
-    assert.equal(round.correctAnswer, null);
+    assert.equal("correctAnswer" in round, false);
     assert.equal(round.results, null);
     assert.deepEqual(
       (round.submissions as Array<Record<string, unknown>>).map((row) => Object.keys(row).sort()),
@@ -722,25 +727,33 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
     assert.equal(hostAnswer.status, 409, JSON.stringify(hostAnswer.body));
     assert.equal(hostAnswer.body.code, "card_draw_game");
 
-    const { rows } = await pool.query("SELECT id FROM answers WHERE game_id = $1", [game.id]);
+    // Only the earlier, revealed card has left anything behind.
+    const { rows } = await pool.query(
+      "SELECT id FROM answers WHERE game_id = $1 AND question_id <> $2",
+      [game.id, game.questionIdByCard.get(2)],
+    );
     assert.equal(rows.length, 0);
   });
 
   it("leaves player history, totals, live stats, review and results with nothing from the card in play", async () => {
+    const earlierQuestionId = game.questionIdByCard.get(2)!;
     const history = await asPlayer(pip).get(`/api/games/${game.id}/users/${pip.userId}/answers`);
     assert.equal(history.status, 200);
-    assert.deepEqual(history.body, []);
+    assert.deepEqual(history.body.map((row: { questionId: number }) => row.questionId), [earlierQuestionId]);
+    assert.equal(allKeys(history.body).has("correctAnswer"), false);
 
     const forPlayer = await asPlayer(pip).get(`/api/games/${game.id}/participants`);
     assert.equal(forPlayer.status, 200);
     assert.equal(allKeys(forPlayer.body).has("totalScore"), false);
 
     const forHost = await asHost(owner).get(`/api/games/${game.id}/participants`);
-    assert.deepEqual(forHost.body.map((row: { totalScore: number }) => row.totalScore), [0, 0, 0]);
+    // Pip's point from the earlier card, and nothing from this one.
+    assert.deepEqual(forHost.body.map((row: { totalScore: number }) => row.totalScore), [1, 0, 0]);
 
     const stats = await asHost(owner).get(`/api/games/${game.id}/questions/stats`);
     assert.equal(stats.status, 200);
     for (const question of stats.body) {
+      if (question.id === earlierQuestionId) continue;
       assert.equal(question.totalAnswered, 0);
       assert.deepEqual(question.answeredBy, []);
       assert.deepEqual(question.playerAnswers, []);
@@ -756,9 +769,10 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
     assert.equal(playerResults.status, 409);
     const hostResults = await asHost(owner).get(`/api/games/${game.id}/results`);
     assert.equal(hostResults.status, 200);
+    assert.equal(hostResults.body.totalQuestions, 1);
     for (const row of hostResults.body.participants) {
-      assert.equal(row.totalScore, 0);
-      assert.equal(row.totalAnswered, 0);
+      assert.equal(row.totalScore, row.userId === pip.userId ? 1 : 0);
+      assert.equal(row.totalAnswered, 1);
     }
     const resultsText = JSON.stringify(hostResults.body);
     for (const secret of [CORRECT_BAKER, WREN_ANSWER]) assert.equal(resultsText.includes(secret), false);

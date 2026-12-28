@@ -92,6 +92,7 @@ export const CardDrawHostSubmissionSchema = zod.object({
   submittedAt: zod.string(),
 });
 
+/** One player's line on the reveal board. Empty submittedAnswer: passed or sent nothing. */
 export const CardDrawHostResultSchema = zod.object({
   userId: zod.number(),
   userName: zod.string(),
@@ -107,14 +108,16 @@ export const CardDrawHostStandingSchema = zod.object({
   rank: zod.number(),
 });
 
-/** correctAnswer and results stay null until the round is revealed. */
+/**
+ * results stays null until the round is revealed. The answer key is never
+ * here: it is shown only in final results.
+ */
 export const CardDrawHostRoundSchema = zod.object({
   roundId: zod.number(),
   roundNumber: zod.number(),
   cardNumber: zod.number(),
   cardKind: CardDrawCardKindSchema,
   question: CardDrawQuestionSchema.nullable(),
-  correctAnswer: zod.string().nullable(),
   openedAt: zod.string(),
   lockedAt: zod.string().nullable(),
   revealedAt: zod.string().nullable(),
@@ -151,6 +154,23 @@ export const CardDrawRoundParams = zod.object({
 export const CardDrawOpenRoundBody = zod.object({
   cardNumber: zod.number().int().min(1),
 });
+
+/**
+ * POST /api/games/:gameId/card-draw/finish — the host ends the game. Cards
+ * that were never played need an explicit confirmation.
+ */
+export const CardDrawFinishBody = zod.object({
+  confirmEarlyFinish: zod.boolean().optional(),
+});
+
+/** What Finish returns. Final results come from the existing results routes. */
+export const CardDrawFinishResultSchema = zod.object({
+  gameId: zod.number().int(),
+  status: zod.literal('completed'),
+  playedCards: zod.number().int(),
+  unplayedCards: zod.number().int(),
+});
+export type CardDrawFinishResult = zod.infer<typeof CardDrawFinishResultSchema>;
 
 /** Longest answer a player may send, before any per-card rule applies. */
 export const CARD_DRAW_ANSWER_MAX_LENGTH = 2000;

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
     CARD_DRAW_WRITE_IN_MAX_LENGTH,
     checkCardDrawAnswer,
+    isCardDrawAnswerCorrect,
     isPlayableCardDrawQuestion,
     rankCardDrawStandings,
 } from "./cardDraw.ts";
@@ -124,5 +125,62 @@ describe("rankCardDrawStandings", () => {
         ]);
         assert.deepEqual(ranked.map((player) => player.rank), [1, 1]);
         assert.deepEqual(ranked.map((player) => player.userName), ["Pip Fictional", "Wren Fictional"]);
+    });
+});
+
+describe("isCardDrawAnswerCorrect", () => {
+    const baker = {
+        questionType: "write_in",
+        questionText: "Who is the fictional baker of Brindlewick?",
+        correctAnswer: "Odessa Plumtree",
+        options: { alternateAnswers: ["Dessa Plumtree"] },
+    };
+    const festivals = {
+        questionType: "ordering",
+        questionText: "Put these fictional festivals in calendar order.",
+        correctAnswer: "Frostlight|Petalfall|Emberwake|Duskmeet",
+        options: { items: ["Frostlight", "Petalfall", "Emberwake", "Duskmeet"] },
+    };
+    const lighthouse = {
+        questionType: "multiple_choice",
+        questionText: "Which fictional town has the tallest lighthouse?",
+        correctAnswer: "Tom &amp; Wren's Wharf",
+        options: { choices: ["Mossford", "Tom &amp; Wren's Wharf"] },
+    };
+
+    it("accepts the answer and its accepted alternates, however they are typed", async () => {
+        for (const answer of ["Odessa Plumtree", "odessa plumtree.", "  ODESSA   PLUMTREE ", "Dessa Plumtree", "dessa plumtree"]) {
+            assert.equal(await isCardDrawAnswerCorrect(baker, answer), true, answer);
+        }
+        assert.equal(await isCardDrawAnswerCorrect(baker, "Zanzibar Quellfeather"), false);
+    });
+
+    it("needs the whole ordering sequence: one item out of place scores nothing", async () => {
+        assert.equal(await isCardDrawAnswerCorrect(festivals, "Frostlight|Petalfall|Emberwake|Duskmeet"), true);
+        // Two of four in the right place is still wrong.
+        assert.equal(await isCardDrawAnswerCorrect(festivals, "Frostlight|Petalfall|Duskmeet|Emberwake"), false);
+        assert.equal(await isCardDrawAnswerCorrect(festivals, "Petalfall|Frostlight|Emberwake|Duskmeet"), false);
+    });
+
+    it("grades a multiple-choice answer as players saw it", async () => {
+        assert.equal(await isCardDrawAnswerCorrect(lighthouse, "Tom & Wren's Wharf"), true);
+        assert.equal(await isCardDrawAnswerCorrect(lighthouse, "Mossford"), false);
+    });
+
+    it("never counts a pass as correct", async () => {
+        for (const question of [baker, festivals, lighthouse]) {
+            assert.equal(await isCardDrawAnswerCorrect(question, ""), false);
+        }
+    });
+
+    it("never grades a question type outside Card Draw, so nothing reaches AI grading", async () => {
+        const essay = {
+            questionType: "short_response",
+            questionText: "Describe the fictional lighthouse.",
+            correctAnswer: "Tall",
+            options: { rubric: "Accept tall." },
+        };
+        // An exact match would be correct under self-paced grading; here the type is refused outright.
+        assert.equal(await isCardDrawAnswerCorrect(essay, "Tall"), false);
     });
 });

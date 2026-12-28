@@ -1235,7 +1235,7 @@ components:
         userName: { type: string }
         submittedAt: { type: string }
     CardDrawHostResult:
-      description: One player's line on the reveal board.
+      description: One player's line on the reveal board. An empty submittedAnswer means the player passed or sent nothing.
       type: object
       required: [userId, userName, submittedAnswer, isCorrect, points]
       properties:
@@ -1253,9 +1253,9 @@ components:
         totalPoints: { type: integer }
         rank: { type: integer }
     CardDrawHostRound:
-      description: The active round as the host screen sees it. correctAnswer and results stay null until the round is revealed.
+      description: The active round as the host screen sees it. results stays null until the round is revealed. The answer key is never here; it is shown only in final results.
       type: object
-      required: [roundId, roundNumber, cardNumber, cardKind, question, correctAnswer, openedAt, lockedAt, revealedAt, submissions, results]
+      required: [roundId, roundNumber, cardNumber, cardKind, question, openedAt, lockedAt, revealedAt, submissions, results]
       properties:
         roundId: { type: integer }
         roundNumber: { type: integer }
@@ -1266,7 +1266,6 @@ components:
           oneOf:
             - $ref: "#/components/schemas/CardDrawQuestion"
             - type: "null"
-        correctAnswer: { type: ["string", "null"] }
         openedAt: { type: string }
         lockedAt: { type: ["string", "null"] }
         revealedAt: { type: ["string", "null"] }
@@ -1279,7 +1278,7 @@ components:
           items:
             $ref: "#/components/schemas/CardDrawHostResult"
     CardDrawHostView:
-      description: The host screen's view of a Card Draw game. Standings count revealed rounds only.
+      description: The host screen's view of a Card Draw game. Standings change only when a round is revealed.
       type: object
       required: [gameId, revision, phase, deckFrozenAt, cards, round, standings]
       properties:

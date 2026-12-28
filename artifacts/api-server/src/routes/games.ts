@@ -87,6 +87,10 @@ function resolveHostName(displayName: string | null, email: string | null): stri
 
 const router: IRouter = Router();
 
+// Marks a game update that was refused because a live Card Draw game can only
+// be ended by its Finish action.
+const CARD_DRAW_FINISH_REQUIRED = "card_draw_finish_required" as const;
+
 
 router.get("/games", requireAuth, async (req, res): Promise<void> => {
  const query = ListGamesQueryParams.safeParse(req.query);
@@ -356,11 +360,19 @@ router.patch("/games/:gameId", requireAdmin, async (req, res): Promise<void> => 
       // recovery timestamp only after this lock is acquired so a rotation
       // queued behind a kick always reopens admissions for the new code.
       const [lockedGame] = await tx
-          .select({ accessCode: gamesTable.accessCode })
+          .select({ accessCode: gamesTable.accessCode, status: gamesTable.status, playMode: gamesTable.playMode })
           .from(gamesTable)
           .where(eq(gamesTable.id, params.data.gameId))
           .for("update");
       if (!lockedGame) return undefined;
+
+      // A live Card Draw game ends through its Finish action, which makes
+      // sure no card is left open or unscored.
+      if (parsed.data.status === "completed"
+          && lockedGame.playMode === "card_draw"
+          && lockedGame.status === "active") {
+          return CARD_DRAW_FINISH_REQUIRED;
+      }
 
       const updates: Partial<typeof gamesTable.$inferInsert> = { ...parsed.data };
       if (parsed.data.accessCode !== undefined) {
@@ -399,6 +411,11 @@ router.patch("/games/:gameId", requireAdmin, async (req, res): Promise<void> => 
       return;
   }
   throw err;
+ }
+
+ if (game === CARD_DRAW_FINISH_REQUIRED) {
+     res.status(409).json({ error: COPY.cardDraw.finishWithFinish, code: "card_draw_finish_required" });
+     return;
  }
 
  if (!game) {

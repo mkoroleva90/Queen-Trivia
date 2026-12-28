@@ -5,6 +5,7 @@
 
 import { decodeHtml } from "./decodeHtml.ts";
 import { containsBannedContent } from "./contentFilter.ts";
+import { gradeAnswer } from "./grading.ts";
 
 /** Question types a card can hold today. */
 export const CARD_DRAW_QUESTION_TYPES = ["multiple_choice", "write_in", "ordering"] as const;
@@ -15,6 +16,9 @@ export const CARD_DRAW_WRITE_IN_MAX_LENGTH = 200;
 
 /** A pass is stored as an empty answer, like a skip in a self-paced game. */
 export const CARD_DRAW_PASS = "";
+
+/** A fully correct response scores this. Nothing else scores anything. */
+export const CARD_DRAW_POINTS = 1;
 
 type StoredQuestion = {
   questionType: string;
@@ -103,6 +107,38 @@ export function checkCardDrawAnswer(question: StoredQuestion, rawAnswer: string)
   }
 
   return { ok: false, reason: "invalid" };
+}
+
+/**
+ * Whether a stored response is fully correct, using the same grading helper
+ * as self-paced games:
+ *
+ *  - multiple choice and short fill-in: the answer, or one of the question's
+ *    accepted alternates, compared without case, accents or punctuation
+ *  - ordering: every item in its correct place
+ *
+ * A pass is never correct. Any other question type is never graded here, so
+ * this cannot reach AI grading or leave anything for manual review.
+ */
+export async function isCardDrawAnswerCorrect(
+  question: StoredQuestion & { correctAnswer: string; questionText: string },
+  answer: string,
+): Promise<boolean> {
+  if (answer === CARD_DRAW_PASS || !isCardDrawQuestionType(question.questionType)) return false;
+  const options = optionsOf(question);
+  const alternates = Array.isArray(options.alternateAnswers)
+    ? options.alternateAnswers.filter((alternate): alternate is string => typeof alternate === "string")
+    : [];
+  const grade = await gradeAnswer(
+    question.questionType,
+    answer,
+    decodeHtml(question.correctAnswer),
+    CARD_DRAW_POINTS,
+    alternates,
+    options,
+    decodeHtml(question.questionText),
+  );
+  return grade.isCorrect;
 }
 
 /**

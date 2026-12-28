@@ -11,7 +11,7 @@ import type { CardDrawHostSubmission } from './cardDrawHostSubmission';
 import type { CardDrawQuestion } from './cardDrawQuestion';
 
 /**
- * The active round as the host screen sees it. correctAnswer and results stay null until the round is revealed.
+ * The active round as the host screen sees it. results stays null until the round is revealed. The answer key is never here; it is shown only in final results.
  */
 export interface CardDrawHostRound {
   roundId: number;
@@ -19,8 +19,6 @@ export interface CardDrawHostRound {
   cardNumber: number;
   cardKind: CardDrawCardKind;
   question: CardDrawQuestion | null;
-  /** @nullable */
-  correctAnswer: string | null;
   openedAt: string;
   /** @nullable */
   lockedAt: string | null;

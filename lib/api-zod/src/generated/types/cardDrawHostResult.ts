@@ -7,7 +7,7 @@
  */
 
 /**
- * One player's line on the reveal board.
+ * One player's line on the reveal board. An empty submittedAnswer means the player passed or sent nothing.
  */
 export interface CardDrawHostResult {
   userId: number;

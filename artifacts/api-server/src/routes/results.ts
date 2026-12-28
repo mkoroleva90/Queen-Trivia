@@ -1,6 +1,6 @@
 
 import { Router, type IRouter } from "express";
-import { eq, sql, asc } from "drizzle-orm";
+import { and, eq, sql, asc, isNotNull } from "drizzle-orm";
 import { requireAdmin } from "../middleware/requireAdmin.ts";
 import { requireAuth } from "../middleware/requireAuth.ts";
 import {
@@ -10,12 +10,34 @@ import {
  questionsTable,
  answersTable,
  gameParticipantsTable,
+ cardDrawRoundsTable,
 } from "@workspace/db";
 import { toJsonSafe } from "../lib/serialize.ts";
 import { assertGameOwnership } from "../lib/assertGameOwnership.ts";
+import { rankCardDrawStandings } from "../lib/cardDraw.ts";
 
 
 const router: IRouter = Router();
+
+
+// A Card Draw game is scored over the cards that were played and revealed. A
+// card nobody drew is not a missed question, so it is left out of the count
+// that accuracy is worked out from.
+async function countRevealedCards(gameId: number): Promise<number> {
+ return db
+  .select({ count: sql<number>`count(*)::int` })
+  .from(cardDrawRoundsTable)
+  .where(and(eq(cardDrawRoundsTable.gameId, gameId), isNotNull(cardDrawRoundsTable.revealedAt)))
+  .then((r) => r[0]?.count ?? 0);
+}
+
+// One point per card makes level scores common in Card Draw, so players level
+// on points share a rank (1, 1, 3) and there can be more than one winner.
+// Every other game keeps its ranks by position.
+function rankParticipants<T extends { totalScore: number }>(playMode: string, participants: T[]): number[] {
+ if (playMode !== "card_draw") return participants.map((_, i) => i + 1);
+ return rankCardDrawStandings(participants.map((p) => ({ totalPoints: p.totalScore }))).map((p) => p.rank);
+}
 
 
 // ─── GET /games/:gameId/results ────────────────────────────────────────────
@@ -74,18 +96,21 @@ const answerStats = await db
 const statsMap = new Map(answerStats.map((s) => [s.userId, s]));
 
 
+const ranks = rankParticipants(game.playMode, participants);
 const enriched = participants.map((p, i) => {
  const stats = statsMap.get(p.userId);
  return {
   ...p,
-  rank: i + 1,
+  rank: ranks[i]!,
   correctCount: stats?.correctCount ?? 0,
       totalAnswered: stats?.totalAnswered ?? 0,
   };
  });
 
 
- const totalQuestions = await db
+ const totalQuestions = game.playMode === "card_draw"
+  ? await countRevealedCards(gameId)
+  : await db
   .select({ count: sql<number>`count(*)::int` })
   .from(questionsTable)
   .where(eq(questionsTable.gameId, gameId))
@@ -262,7 +287,9 @@ const answerStats = await db
  .groupBy(answersTable.userId);
 
 
-const totalQuestions = await db
+const totalQuestions = game.playMode === "card_draw"
+ ? await countRevealedCards(gameId)
+ : await db
  .select({ count: sql<number>`count(*)::int` })
  .from(questionsTable)
  .where(eq(questionsTable.gameId, gameId))
@@ -270,6 +297,7 @@ const totalQuestions = await db
 
 
 const statsMap = new Map(answerStats.map((s) => [s.userId, s]));
+const ranks = rankParticipants(game.playMode, participants);
 
 
 const escapeCsv = (v: string | number) => {
@@ -287,7 +315,7 @@ const escapeCsv = (v: string | number) => {
   const s = statsMap.get(p.userId);
   const correct = s?.correctCount ?? 0;
   const accuracy = totalQuestions > 0 ? Math.round((correct / totalQuestions) * 100) : 0;
-  return [i + 1, p.userName, p.totalScore, correct, totalQuestions,accuracy].map(escapeCsv).join(",");
+  return [ranks[i]!, p.userName, p.totalScore, correct, totalQuestions,accuracy].map(escapeCsv).join(",");
  });
 
 

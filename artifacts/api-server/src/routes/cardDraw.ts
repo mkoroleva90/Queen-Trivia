@@ -1,34 +1,47 @@
 /**
- * Card Draw: from waiting for a draw, through an open card, to locked answers.
+ * Card Draw: waiting for a draw → open → locked → revealed → waiting for a
+ * draw, and the end of the game.
  *
  *   POST /games/:gameId/card-draw/rounds                       host opens a card
  *   POST /games/:gameId/card-draw/rounds/:roundId/submissions  player answers or passes
  *   POST /games/:gameId/card-draw/rounds/:roundId/lock         host locks answers
+ *   POST /games/:gameId/card-draw/rounds/:roundId/reveal       host reveals and scores
+ *   POST /games/:gameId/card-draw/rounds/:roundId/draw-next    host goes back to the numbers
+ *   POST /games/:gameId/card-draw/finish                       host ends the game
  *   GET  /games/:gameId/card-draw/host                         the shared host screen
  *   GET  /games/:gameId/card-draw/player                       one player's screen
  *
  * Only games with play_mode = 'card_draw' are served here; every other game
- * gets a 404. Revealing answers, scoring and closing a round are not here yet.
+ * gets a 404.
  *
- * What each side may see while a card is open or locked:
- *   - the host screen: the prompt and who has responded. No answers, no
- *     answer key, no points for this card.
- *   - a player: the prompt and their own response.
+ * What each side may see:
+ *   - the host screen, while a card is open or locked: the prompt and who has
+ *     responded. No answers, no points for this card.
+ *   - the host screen, once the card is revealed: each player's name,
+ *     response or pass, award, total and rank.
+ *   - a player: the prompt and their own response. Never anyone else's.
+ *   - nobody, here: the official answer. It is shown only in final results.
  *
- * Every write takes the same two row locks in the same order — the game row
- * (shared), then the game's Card Draw state row (exclusive) — so opening,
- * answering and locking happen one at a time per game. An answer is either
- * stored before the lock or refused; it can never land after it.
+ * Scoring happens once, at Reveal: one point for a fully correct response and
+ * nothing otherwise. Awards, players' totals and the round's revealed mark are
+ * written together, so a repeated Reveal finds the work done and changes
+ * nothing.
+ *
+ * Every write takes the same two row locks in the same order — the game row,
+ * then the game's Card Draw state row (exclusive) — so the steps of a round
+ * happen one at a time per game. An answer is either stored before the lock
+ * or refused; it can never land after it.
  */
 
 import { Router, type IRouter, type Response } from "express";
 import { rateLimit, ipKeyGenerator } from "express-rate-limit";
-import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   db,
   gamesTable,
   usersTable,
   questionsTable,
+  answersTable,
   gameParticipantsTable,
   cardDrawCardsTable,
   cardDrawRoundsTable,
@@ -43,9 +56,12 @@ import {
   CardDrawRoundParams,
   CardDrawOpenRoundBody,
   CardDrawSubmitBody,
+  CardDrawFinishBody,
+  CardDrawFinishResultSchema,
   CardDrawHostViewSchema,
   CardDrawPlayerViewSchema,
   CardDrawSubmissionAckSchema,
+  type CardDrawFinishResult,
   type CardDrawHostView,
   type CardDrawPlayerView,
   type CardDrawQuestion,
@@ -59,9 +75,12 @@ import { assertGameOwnership } from "../lib/assertGameOwnership.ts";
 import { decodeQuestionFields } from "../lib/decodeHtml.ts";
 import { logFlaggedContent } from "../lib/contentFilter.ts";
 import { toJsonSafe } from "../lib/serialize.ts";
+import { safeEmit } from "../lib/socket.ts";
 import {
   CARD_DRAW_PASS,
+  CARD_DRAW_POINTS,
   checkCardDrawAnswer,
+  isCardDrawAnswerCorrect,
   isPlayableCardDrawQuestion,
   rankCardDrawStandings,
 } from "../lib/cardDraw.ts";
@@ -109,6 +128,9 @@ const REFUSED = {
   cardNotPlayable: refuse(409, "card_not_playable", COPY.cardDraw.cardNotPlayable),
   roundNotCurrent: refuse(409, "round_not_current", COPY.cardDraw.roundNotCurrent),
   answersLocked: refuse(409, "answers_locked", COPY.cardDraw.answersLocked),
+  roundNotLocked: refuse(409, "round_not_locked", COPY.cardDraw.roundNotLocked),
+  roundNotRevealed: refuse(409, "round_not_revealed", COPY.cardDraw.roundNotRevealed),
+  finishRoundInPlay: refuse(409, "round_in_progress", COPY.cardDraw.finishRoundInPlay),
   invalidAnswer: refuse(400, "invalid_answer", COPY.cardDraw.invalidAnswer),
   contentFiltered: refuse(422, "content_filtered", COPY.contentFilter.playerAnswer),
   notJoined: refuse(403, "not_joined", COPY.cardDraw.notJoined),
@@ -171,6 +193,15 @@ async function saveState(
     .where(eq(cardDrawGamesTable.gameId, gameId));
 }
 
+/** Put a revealed card away: the game goes back to waiting for a draw. */
+async function closeRound(tx: Tx, gameId: number, roundId: number): Promise<void> {
+  await tx
+    .update(cardDrawRoundsTable)
+    .set({ closedAt: sql`clock_timestamp()` })
+    .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
+  await saveState(tx, gameId, { phase: "waiting_for_draw", activeRoundId: null });
+}
+
 // ── Reading a round ──────────────────────────────────────────────────────────
 
 async function loadRound(tx: Tx, gameId: number, roundId: number) {
@@ -220,9 +251,13 @@ function toReceipt(active: LoadedRound, submission: CardDrawSubmission): CardDra
 
 /**
  * The shared host screen. While a card is open or locked it carries the
- * prompt and who has responded — never what anyone answered, the correct
- * answer or points for this card. Standings count revealed rounds only, so
- * they do not move while a card is in play.
+ * prompt and who has responded — never what anyone answered or points for
+ * this card. Once the card is revealed it also carries each player's response
+ * or pass and award. The official answer is never part of it.
+ *
+ * Standings are the players' existing totals, which change only at Reveal, so
+ * they do not move while a card is in play and always match final results.
+ * Players removed from the game are left out throughout.
  */
 async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> {
   const [state] = await tx
@@ -254,27 +289,48 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
         })
         .from(cardDrawSubmissionsTable)
         .innerJoin(usersTable, eq(cardDrawSubmissionsTable.userId, usersTable.id))
+        .innerJoin(gameParticipantsTable, and(
+          eq(gameParticipantsTable.gameId, cardDrawSubmissionsTable.gameId),
+          eq(gameParticipantsTable.userId, cardDrawSubmissionsTable.userId),
+        ))
         .where(eq(cardDrawSubmissionsTable.roundId, active.round.id))
         .orderBy(asc(cardDrawSubmissionsTable.submittedAt), asc(cardDrawSubmissionsTable.id))
     : [];
 
+  // The reveal board: one line per player scored at Reveal, in joining order.
+  const results = active?.round.revealedAt
+    ? await tx
+        .select({
+          userId: cardDrawAwardsTable.userId,
+          userName: usersTable.name,
+          submittedAnswer: sql<string>`coalesce(${cardDrawSubmissionsTable.submittedAnswer}, ${CARD_DRAW_PASS})`,
+          isCorrect: cardDrawAwardsTable.isCorrect,
+          points: cardDrawAwardsTable.points,
+        })
+        .from(cardDrawAwardsTable)
+        .innerJoin(usersTable, eq(cardDrawAwardsTable.userId, usersTable.id))
+        .innerJoin(gameParticipantsTable, and(
+          eq(gameParticipantsTable.gameId, cardDrawAwardsTable.gameId),
+          eq(gameParticipantsTable.userId, cardDrawAwardsTable.userId),
+        ))
+        .leftJoin(cardDrawSubmissionsTable, and(
+          eq(cardDrawSubmissionsTable.roundId, cardDrawAwardsTable.roundId),
+          eq(cardDrawSubmissionsTable.userId, cardDrawAwardsTable.userId),
+        ))
+        .where(eq(cardDrawAwardsTable.roundId, active.round.id))
+        .orderBy(asc(gameParticipantsTable.joinedAt), asc(gameParticipantsTable.id))
+    : null;
+
   const participants = await tx
-    .select({ userId: gameParticipantsTable.userId, userName: usersTable.name })
+    .select({
+      userId: gameParticipantsTable.userId,
+      userName: usersTable.name,
+      totalPoints: gameParticipantsTable.totalScore,
+    })
     .from(gameParticipantsTable)
     .innerJoin(usersTable, eq(gameParticipantsTable.userId, usersTable.id))
     .where(eq(gameParticipantsTable.gameId, gameId))
     .orderBy(asc(gameParticipantsTable.joinedAt), asc(gameParticipantsTable.id));
-
-  const revealedTotals = await tx
-    .select({
-      userId: cardDrawAwardsTable.userId,
-      totalPoints: sql<number>`sum(${cardDrawAwardsTable.points})::int`,
-    })
-    .from(cardDrawAwardsTable)
-    .innerJoin(cardDrawRoundsTable, eq(cardDrawAwardsTable.roundId, cardDrawRoundsTable.id))
-    .where(and(eq(cardDrawAwardsTable.gameId, gameId), isNotNull(cardDrawRoundsTable.revealedAt)))
-    .groupBy(cardDrawAwardsTable.userId);
-  const totalByUser = new Map(revealedTotals.map((row) => [row.userId, row.totalPoints]));
 
   return CardDrawHostViewSchema.parse(toJsonSafe({
     gameId,
@@ -293,23 +349,15 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
           cardNumber: active.card.cardNumber,
           cardKind: active.card.cardKind,
           question: cardDrawPrompt(active.question),
-          // Filled in by the reveal step. Until then nothing here says what
-          // the answer is or what anyone answered.
-          correctAnswer: null,
           openedAt: active.round.openedAt,
           lockedAt: active.round.lockedAt,
           revealedAt: active.round.revealedAt,
           submissions,
-          results: null,
+          // Null until Reveal: nothing here says what anyone answered.
+          results,
         }
       : null,
-    standings: rankCardDrawStandings(
-      participants.map((participant) => ({
-        userId: participant.userId,
-        userName: participant.userName,
-        totalPoints: totalByUser.get(participant.userId) ?? 0,
-      })),
-    ),
+    standings: rankCardDrawStandings(participants),
   }));
 }
 
@@ -577,6 +625,252 @@ router.post(
     res.json(outcome.view);
   },
 );
+
+// ── Host: reveal and score ───────────────────────────────────────────────────
+
+router.post(
+  "/games/:gameId/card-draw/rounds/:roundId/reveal",
+  requireAdmin,
+  async (req, res): Promise<void> => {
+    const params = CardDrawRoundParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    const { gameId, roundId } = params.data;
+    if (!await assertGameOwnership(req, res, gameId)) return;
+
+    const outcome = await db.transaction(async (tx) => {
+      const game = await lockGame(tx, gameId);
+      if (!game) return REFUSED.notEnabled;
+      const locked = await lockLiveState(tx, gameId, game);
+      if (locked.kind === "refused") return locked;
+      const { state } = locked;
+
+      if (state.activeRoundId !== roundId) return REFUSED.roundNotCurrent;
+      if (state.phase === "open") return REFUSED.roundNotLocked;
+
+      // Only a locked card is scored. Once it is revealed the awards and
+      // totals are in place, so a retry or a second tap skips straight to
+      // the same board and scores nothing again.
+      if (state.phase === "locked") {
+        const active = await loadRound(tx, gameId, roundId);
+        if (!active) return REFUSED.roundNotCurrent;
+        if (!active.question) return REFUSED.cardNotPlayable;
+        const question = active.question;
+
+        // Everyone in the game right now is scored. The shared lock on the
+        // game row keeps players from joining or being removed meanwhile.
+        const players = await tx
+          .select({ userId: gameParticipantsTable.userId })
+          .from(gameParticipantsTable)
+          .where(eq(gameParticipantsTable.gameId, gameId));
+        const submissions = await tx
+          .select({
+            userId: cardDrawSubmissionsTable.userId,
+            submittedAnswer: cardDrawSubmissionsTable.submittedAnswer,
+            submittedAt: cardDrawSubmissionsTable.submittedAt,
+          })
+          .from(cardDrawSubmissionsTable)
+          .where(eq(cardDrawSubmissionsTable.roundId, roundId));
+        const submissionByUser = new Map(submissions.map((row) => [row.userId, row]));
+
+        // A player who sent nothing passed. One point for a fully correct
+        // response, nothing for anything else.
+        const scored = [];
+        for (const player of players) {
+          const submission = submissionByUser.get(player.userId);
+          const answer = submission?.submittedAnswer ?? CARD_DRAW_PASS;
+          const isCorrect = await isCardDrawAnswerCorrect(question, answer);
+          scored.push({
+            userId: player.userId,
+            answer,
+            answeredAt: submission?.submittedAt ?? active.round.lockedAt!,
+            isCorrect,
+            points: isCorrect ? CARD_DRAW_POINTS : 0,
+          });
+        }
+
+        if (scored.length > 0) {
+          await tx.insert(cardDrawAwardsTable).values(scored.map((line) => ({
+            gameId,
+            roundId,
+            userId: line.userId,
+            points: line.points,
+            isCorrect: line.isCorrect,
+            awardedAt: sql`clock_timestamp()`,
+          })));
+
+          // The same outcome in the form final results, question stats, the
+          // player's review and the CSV already read, so those keep working
+          // for a Card Draw game without a second way of counting.
+          await tx.insert(answersTable).values(scored.map((line) => ({
+            userId: line.userId,
+            gameId,
+            questionId: question.id,
+            userAnswer: line.answer,
+            isCorrect: line.isCorrect,
+            pointsEarned: line.points,
+            answeredAt: line.answeredAt,
+          })));
+
+          const winners = scored.filter((line) => line.points > 0).map((line) => line.userId);
+          if (winners.length > 0) {
+            await tx
+              .update(gameParticipantsTable)
+              .set({ totalScore: sql`${gameParticipantsTable.totalScore} + ${CARD_DRAW_POINTS}` })
+              .where(and(
+                eq(gameParticipantsTable.gameId, gameId),
+                inArray(gameParticipantsTable.userId, winners),
+              ));
+          }
+        }
+
+        await tx
+          .update(cardDrawRoundsTable)
+          .set({ revealedAt: sql`clock_timestamp()` })
+          .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
+        await saveState(tx, gameId, { phase: "revealed" });
+      }
+      return { kind: "ok" as const, view: await buildHostView(tx, gameId) };
+    });
+
+    if (outcome.kind === "refused") {
+      sendRefusal(res, outcome);
+      return;
+    }
+    res.json(outcome.view);
+  },
+);
+
+// ── Host: draw next ──────────────────────────────────────────────────────────
+
+router.post(
+  "/games/:gameId/card-draw/rounds/:roundId/draw-next",
+  requireAdmin,
+  async (req, res): Promise<void> => {
+    const params = CardDrawRoundParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    const { gameId, roundId } = params.data;
+    if (!await assertGameOwnership(req, res, gameId)) return;
+
+    const outcome = await db.transaction(async (tx) => {
+      const game = await lockGame(tx, gameId);
+      if (!game) return REFUSED.notEnabled;
+      const locked = await lockLiveState(tx, gameId, game);
+      if (locked.kind === "refused") return locked;
+      const { state } = locked;
+
+      if (state.activeRoundId === roundId) {
+        if (state.phase !== "revealed") return REFUSED.roundNotRevealed;
+        await closeRound(tx, gameId, roundId);
+      } else {
+        // Not the card in play. If it is a card of this game that was already
+        // put away, a repeated tap changes nothing and succeeds.
+        const [round] = await tx
+          .select({ closedAt: cardDrawRoundsTable.closedAt })
+          .from(cardDrawRoundsTable)
+          .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
+        if (!round?.closedAt) return REFUSED.roundNotCurrent;
+      }
+      return { kind: "ok" as const, view: await buildHostView(tx, gameId) };
+    });
+
+    if (outcome.kind === "refused") {
+      sendRefusal(res, outcome);
+      return;
+    }
+    res.json(outcome.view);
+  },
+);
+
+// ── Host: finish ─────────────────────────────────────────────────────────────
+
+router.post("/games/:gameId/card-draw/finish", requireAdmin, async (req, res): Promise<void> => {
+  const params = CardDrawGameParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const body = CardDrawFinishBody.safeParse(req.body ?? {});
+  if (!body.success) {
+    res.status(400).json({ error: body.error.message });
+    return;
+  }
+  const { gameId } = params.data;
+  if (!await assertGameOwnership(req, res, gameId)) return;
+
+  const outcome = await db.transaction(async (tx) => {
+    // Ending the game changes the game row itself, so this takes it
+    // exclusively — still before the state row, like every other write.
+    const [game] = await tx
+      .select({ status: gamesTable.status, playMode: gamesTable.playMode })
+      .from(gamesTable)
+      .where(eq(gamesTable.id, gameId))
+      .for("update");
+    if (!game || game.playMode !== "card_draw") return REFUSED.notEnabled;
+
+    const [state] = await tx
+      .select()
+      .from(cardDrawGamesTable)
+      .where(eq(cardDrawGamesTable.gameId, gameId))
+      .for("update");
+
+    const cardCounts = async () => {
+      const [cards] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(cardDrawCardsTable)
+        .where(eq(cardDrawCardsTable.gameId, gameId));
+      const [played] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(cardDrawRoundsTable)
+        .where(eq(cardDrawRoundsTable.gameId, gameId));
+      const playedCards = played?.count ?? 0;
+      return { playedCards, unplayedCards: (cards?.count ?? 0) - playedCards };
+    };
+    const finished = async (justNow: boolean) => ({
+      kind: "ok" as const,
+      justNow,
+      result: CardDrawFinishResultSchema.parse({ gameId, status: "completed", ...(await cardCounts()) }),
+    });
+
+    // Finished already: a repeated tap gets the same answer.
+    if (game.status === "completed") return finished(false);
+    if (game.status !== "active") return REFUSED.gameNotLive;
+
+    // A card that is open or locked has not been scored. It has to be
+    // revealed first, so no answer is ever dropped by ending the game.
+    if (state && (state.phase === "open" || state.phase === "locked")) return REFUSED.finishRoundInPlay;
+
+    const { unplayedCards } = await cardCounts();
+    if (unplayedCards > 0 && body.data.confirmEarlyFinish !== true) {
+      return refuse(409, "finish_needs_confirmation", COPY.cardDraw.finishNeedsConfirmation, { unplayedCards });
+    }
+
+    // Put the revealed card away, so the game ends between rounds.
+    if (state?.phase === "revealed" && state.activeRoundId != null) {
+      await closeRound(tx, gameId, state.activeRoundId);
+    }
+
+    // Same as ending any game: completed, and its room code freed for reuse.
+    await tx
+      .update(gamesTable)
+      .set({ status: "completed", accessCode: null })
+      .where(eq(gamesTable.id, gameId));
+    return finished(true);
+  });
+
+  if (outcome.kind === "refused") {
+    sendRefusal(res, outcome);
+    return;
+  }
+  const result: CardDrawFinishResult = outcome.result;
+  res.json(result);
+  if (outcome.justNow) safeEmit(`game:${gameId}`, "game:ended", { gameId });
+});
 
 // ── Views ────────────────────────────────────────────────────────────────────
 

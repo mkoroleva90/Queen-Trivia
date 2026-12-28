@@ -11,7 +11,7 @@ import type { CardDrawHostStanding } from './cardDrawHostStanding';
 import type { CardDrawPhase } from './cardDrawPhase';
 
 /**
- * The host screen's view of a Card Draw game. Standings count revealed rounds only.
+ * The host screen's view of a Card Draw game. Standings change only when a round is revealed.
  */
 export interface CardDrawHostView {
   gameId: number;

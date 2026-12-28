@@ -767,7 +767,7 @@ export interface CardDrawHostSubmission {
 }
 
 /**
- * One player's line on the reveal board.
+ * One player's line on the reveal board. An empty submittedAnswer means the player passed or sent nothing.
  */
 export interface CardDrawHostResult {
   userId: number;
@@ -787,7 +787,7 @@ export interface CardDrawHostStanding {
 }
 
 /**
- * The active round as the host screen sees it. correctAnswer and results stay null until the round is revealed.
+ * The active round as the host screen sees it. results stays null until the round is revealed. The answer key is never here; it is shown only in final results.
  */
 export interface CardDrawHostRound {
   roundId: number;
@@ -795,8 +795,6 @@ export interface CardDrawHostRound {
   cardNumber: number;
   cardKind: CardDrawCardKind;
   question: CardDrawQuestion | null;
-  /** @nullable */
-  correctAnswer: string | null;
   openedAt: string;
   /** @nullable */
   lockedAt: string | null;
@@ -808,7 +806,7 @@ export interface CardDrawHostRound {
 }
 
 /**
- * The host screen's view of a Card Draw game. Standings count revealed rounds only.
+ * The host screen's view of a Card Draw game. Standings change only when a round is revealed.
  */
 export interface CardDrawHostView {
   gameId: number;
