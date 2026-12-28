@@ -74,6 +74,48 @@ export function redactAnswerFromFeedback(
     return text.includes(answer) ? COPY.gameplay.feedbackNeutral : feedback;
 }
 
+/**
+ * For a multiple-choice question: whether the answer is the correct choice,
+ * decided by which choice was picked and not by text that merely looks alike.
+ *
+ * Comparing normalised text treats "100" and "100%", "C" and "C++", or any
+ * two choices written in a non-Latin alphabet as the same answer, so a wrong
+ * choice could score. Here the answer and the correct answer are each tied
+ * to one of the question's choices: the choice with exactly that text, or
+ * else the only choice that matches once case and punctuation are set aside.
+ * A choice the question lists as an alternate answer scores too.
+ *
+ * Null when the question has no usable list of choices, or the answer or the
+ * correct answer cannot be tied to exactly one of them. The caller then
+ * compares the text as before, so nothing that used to score stops scoring.
+ */
+export function gradeChoice(
+    choices: unknown,
+    userAnswer: string,
+    correctAnswer: string,
+    alternates: string[],
+): boolean | null {
+    if (!Array.isArray(choices)) return null;
+    const listed = choices
+        .filter((choice): choice is string => typeof choice === "string")
+        .map((choice) => decodeHtml(choice).trim());
+    if (listed.length < 2) return null;
+
+    const choiceOf = (value: string): number | null => {
+        const text = decodeHtml(value).trim();
+        const exact = listed.indexOf(text);
+        if (exact >= 0) return exact;
+        const wanted = normalize(text);
+        const alike = listed.flatMap((choice, index) => (normalize(choice) === wanted ? [index] : []));
+        return alike.length === 1 ? alike[0]! : null;
+    };
+
+    const correct = choiceOf(correctAnswer);
+    const picked = choiceOf(userAnswer);
+    if (correct === null || picked === null) return null;
+    return picked === correct || alternates.some((alternate) => choiceOf(alternate) === picked);
+}
+
 export async function gradeAnswer(
     questionType: string,
     userAnswer: string,
@@ -197,6 +239,18 @@ export async function gradeAnswer(
             correctSet.size === userSet.size &&
             [...correctSet].every((v) => userSet.has(v));
         return { isCorrect, pointsEarned: isCorrect ? points : 0 };
+    }
+
+    // ── Multiple choice: the choice that was picked ───────────────────────
+    if (questionType === "multiple_choice") {
+        const isCorrect = gradeChoice(
+            (questionOptions as { choices?: unknown } | null | undefined)?.choices,
+            userAnswer,
+            correctAnswer,
+            alternates,
+        );
+        if (isCorrect !== null) return { isCorrect, pointsEarned: isCorrect ? points : 0 };
+        // No list of choices to go by: compared as text, below.
     }
 
     // ── All other types: fuzzy string match ───────────────────────────────

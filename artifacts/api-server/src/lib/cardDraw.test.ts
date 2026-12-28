@@ -167,6 +167,24 @@ describe("isCardDrawAnswerCorrect", () => {
         assert.equal(await isCardDrawAnswerCorrect(lighthouse, "Mossford"), false);
     });
 
+    it("gives the point for the marked choice only, however alike the other choices look", async () => {
+        const decks: Array<[string[], string]> = [
+            [["100%", "100", "#100", "100!"], "100%"],
+            [["C", "C++", "C#", "Objective-C"], "C++"],
+            [["A lantern", "The lantern", "An old lantern", "Lantern"], "The lantern"],
+            [["Квилхейвен", "Моссфорд", "Сидар-Ридж", "Элм"], "Моссфорд"],
+        ];
+        for (const [choices, correctAnswer] of decks) {
+            const card = { questionType: "multiple_choice", questionText: "Which one?", correctAnswer, options: { choices } };
+            for (const choice of choices) {
+                const sent = checkCardDrawAnswer(card, choice);
+                assert.equal(sent.ok, true, choice);
+                if (!sent.ok) continue;
+                assert.equal(await isCardDrawAnswerCorrect(card, sent.answer), choice === correctAnswer, `${choice} for ${correctAnswer}`);
+            }
+        }
+    });
+
     it("never counts a pass as correct", async () => {
         for (const question of [baker, festivals, lighthouse]) {
             assert.equal(await isCardDrawAnswerCorrect(question, ""), false);

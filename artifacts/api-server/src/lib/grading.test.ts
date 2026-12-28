@@ -259,6 +259,59 @@ describe("gradeAnswer multiple_choice", () => {
     });
 });
 
+describe("gradeAnswer multiple_choice with its choices", () => {
+    const grade = async (choices: string[], user: string, correct: string, alternates: string[] = []) =>
+        (await gradeAnswer("multiple_choice", user, correct, 10, alternates, { choices })).isCorrect;
+
+    it("scores the correct choice and no choice that only looks like it", async () => {
+        const cases: Array<[string[], string]> = [
+            [["100%", "100", "#100", "100!"], "100%"],
+            [["$5", "$50", "$500", "5%"], "5%"],
+            [["1.5", "15", "150", "1500"], "1.5"],
+            [["C", "C++", "C#", "Objective-C"], "C++"],
+            [["A dog", "The dog", "An old dog", "Dog"], "The dog"],
+            [["Steve Jobs", "Jobs", "Steve Wozniak", "Wozniak"], "Steve Jobs"],
+            [['She said "I do"', "She said 'I do'", "She said I don't", "She said nothing"], "She said 'I do'"],
+            // Fictional place names in a non-Latin alphabet: normalised, every one is empty.
+            [["Квилхейвен", "Моссфорд", "Сидар-Ридж", "Элм"], "Моссфорд"],
+            [["🎂", "🎈", "🎁", "🎉"], "🎁"],
+        ];
+        for (const [choices, correct] of cases) {
+            for (const choice of choices) {
+                assert.equal(await grade(choices, choice, correct), choice === correct, `${choice} for ${correct}`);
+            }
+        }
+    });
+
+    it("still accepts the correct choice when only case, spacing or HTML encoding differ", async () => {
+        const choices = ["New Coke", "Coke II", "Rock &amp; Roll", "Crystal Pepsi"];
+        assert.equal(await grade(choices, "new coke", "New Coke"), true);
+        assert.equal(await grade(choices, "  New Coke ", "New Coke"), true);
+        assert.equal(await grade(choices, "Rock & Roll", "Rock &amp; Roll"), true);
+        assert.equal(await grade(choices, "Rock &amp; Roll", "Rock & Roll"), true);
+        assert.equal(await grade(choices, "Coke II", "New Coke"), false);
+    });
+
+    it("scores a choice listed as an alternate answer, and only that choice", async () => {
+        const choices = ["Quillhaven", "Mossford", "Cedar Ridge", "Elm Landing"];
+        assert.equal(await grade(choices, "Mossford", "Quillhaven", ["Mossford"]), true);
+        assert.equal(await grade(choices, "Cedar Ridge", "Quillhaven", ["Mossford"]), false);
+    });
+
+    it("falls back to comparing text when the answer or the key is none of the choices", async () => {
+        // The stored key is not among the choices: as before, text decides.
+        assert.equal(await grade(["Quillhaven", "Mossford"], "Quillhaven", "Old Quillhaven"), true);
+        assert.equal(await grade(["Quillhaven", "Mossford"], "Mossford", "Old Quillhaven"), false);
+        // No list of choices at all.
+        assert.equal((await gradeAnswer("multiple_choice", "new coke", "New Coke", 10, [], null)).isCorrect, true);
+        assert.equal((await gradeAnswer("multiple_choice", "new coke", "New Coke", 10, [], { choices: ["New Coke"] })).isCorrect, true);
+    });
+
+    it("leaves other question types compared as text", async () => {
+        assert.equal((await gradeAnswer("write_in", "100", "100%", 10, [], { choices: ["100%", "100"] })).isCorrect, true);
+    });
+});
+
 // ─── gradeAnswer — matching ───────────────────────────────────────────────────
 
 describe("gradeAnswer matching", () => {
