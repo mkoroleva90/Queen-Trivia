@@ -17,6 +17,7 @@ import {
   CARD_DRAW_BIRTHDAY_TEMPLATE,
   CARD_DRAW_IMPORT_LIMITS,
   cardDrawImportCards,
+  cardDrawImportFormatCounts,
   cardDrawImportNumberLabel,
   checkCardDrawImportRows,
   readCardDrawImport,
@@ -131,7 +132,12 @@ export function CardDrawImportModal({ gameId, onClose, onImported }: Props) {
   const asking = confirm === 'save'
     ? {
         title: copy.confirmTitle(rows?.length ?? 0),
-        body: copy.confirmBody(first, last),
+        // The numbers as they are on the cards, lowest first: they need not run on from one another.
+        body: copy.confirmBody(labels(
+          (rows ?? [])
+            .flatMap((row) => (row.cardNumber === null ? [] : [row.cardNumber]))
+            .sort((a, b) => a - b),
+        )),
         cancel: copy.confirmCancel,
         agree: saving ? copy.saving : copy.confirmSave,
         run: () => void save(),
@@ -230,9 +236,13 @@ export function CardDrawImportModal({ gameId, onClose, onImported }: Props) {
                   {copy.summaryFound(rows.length)}
                   {ignoredRows > 0 ? ` · ${copy.summaryIgnored(ignoredRows)}` : ''}
                 </Text>
+                <Text style={s.summaryHead} testID="card-draw-import-kinds">
+                  {copy.summaryKinds(cardDrawImportFormatCounts(rows))}
+                </Text>
                 <Text style={s.muted}>{copy.templateNote(first, last)}</Text>
+                {/* Skipped numbers are fine: this only says which ones the deck does not use. */}
                 {check && check.missingNumbers.length > 0 && (
-                  <Text style={s.errorText} testID="card-draw-import-missing">
+                  <Text style={s.muted} testID="card-draw-import-missing">
                     {copy.missingNumbers(labels(check.missingNumbers))}
                   </Text>
                 )}

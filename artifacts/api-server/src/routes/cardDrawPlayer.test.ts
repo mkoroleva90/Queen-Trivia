@@ -17,7 +17,7 @@ import crypto from "node:crypto";
 import request from "supertest";
 import pg from "pg";
 import { cardDrawPlayerScreen } from "../../../../lib/card-draw-sync/src/index.ts";
-import { LOCAL_DECK } from "../../scripts/cardDrawLocalDeck.ts";
+import { LOCAL_DECK, LOCAL_TRIVIA_CARDS, type LocalCard } from "../../scripts/cardDrawLocalDeck.ts";
 
 process.env.SESSION_SECRET = "test-secret-for-unit-tests-32chars!!";
 process.env.CARD_DRAW_SETUP_ENABLED = "true";
@@ -56,13 +56,18 @@ type View = {
     cardKind: string;
     question: null | { questionText: string; questionType: string; options: Record<string, unknown> | null; imageUrl: string | null };
     submittedAnswer: string | null;
+    performance: null | { performerName: string | null; isPerformer: boolean; points: number | null };
     result: null | { points: number; totalScore: number };
   };
 };
 
-const [LIGHTHOUSE, BAKER, FESTIVALS] = LOCAL_DECK as [typeof LOCAL_DECK[number], typeof LOCAL_DECK[number], typeof LOCAL_DECK[number]];
+type Trivia = typeof LOCAL_TRIVIA_CARDS[number];
+const [LIGHTHOUSE, BAKER, FESTIVALS] = LOCAL_TRIVIA_CARDS as [Trivia, Trivia, Trivia];
 const BAKER_ALIAS = (BAKER.options.alternateAnswers as string[])[0]!;
-const FESTIVALS_IN_ORDER = FESTIVALS.options.items as string[];
+const FESTIVAL_CHOICES = FESTIVALS.options.choices as string[];
+const FESTIVAL_WRONG = FESTIVAL_CHOICES.find((choice) => choice !== FESTIVALS.correctAnswer)!;
+/** The deck's dare card: performed at the table and awarded by the host. */
+const DARE = LOCAL_DECK.find((card) => card.questionType === "dare")!;
 
 function adminToken(adminAccountId: number): string {
   const encoded = Buffer.from(JSON.stringify({ role: "admin", adminAccountId, iat: Date.now() })).toString("base64url");
@@ -80,7 +85,7 @@ async function seedHost(): Promise<Host> {
 
 const gameIds: number[] = [];
 
-async function seedDraft(ownerId: number, deck: typeof LOCAL_DECK): Promise<Game> {
+async function seedDraft(ownerId: number, deck: LocalCard[]): Promise<Game> {
   const code = roomCode();
   const gameRes = await pool.query<{ id: number }>(
     `INSERT INTO games (topic, difficulty, question_count, status, access_code, created_by_admin, owner_admin_id, play_mode, host_plays_along)
@@ -96,7 +101,7 @@ async function seedDraft(ownerId: number, deck: typeof LOCAL_DECK): Promise<Game
       `INSERT INTO questions (game_id, question_text, question_type, correct_answer, options, points, order_index)
        VALUES ($1, $2, $3, $4, $5::jsonb, 1, $6)
        RETURNING id`,
-      [gameId, card.questionText, card.questionType, card.correctAnswer, JSON.stringify(card.options), index],
+      [gameId, card.questionText, card.questionType, card.correctAnswer, card.options === null ? null : JSON.stringify(card.options), index],
     );
     questionIds.push(rows[0]!.id);
   }
@@ -160,7 +165,7 @@ function allKeys(value: unknown, found = new Set<string>()): Set<string> {
 
 /** Everything a phone may ever be sent about a card, and nothing else. */
 const VIEW_KEYS = ["gameId", "revision", "phase", "round"];
-const ROUND_KEYS = ["roundId", "roundNumber", "cardNumber", "cardKind", "question", "submittedAnswer", "predictedAnswer", "prediction", "result"];
+const ROUND_KEYS = ["roundId", "roundNumber", "cardNumber", "cardKind", "question", "submittedAnswer", "predictedAnswer", "prediction", "performance", "result"];
 const NEVER_ON_A_PHONE = [
   "correctAnswer", "alternateAnswers", "rubric", "isCorrect", "results", "standings", "submissions",
   "userId", "userName", "totalPoints", "rank", "explanation", "factCheckUrl",
@@ -187,14 +192,15 @@ let tom: Player;
 
 before(async () => {
   host = await seedHost();
-  game = await seedDraft(host.id, LOCAL_DECK);
-  const [a, b, c] = game.questionIds;
+  game = await seedDraft(host.id, [...LOCAL_TRIVIA_CARDS, DARE]);
+  const [a, b, c, d] = game.questionIds;
   const deck = await asHost(host).put(`/api/games/${game.id}/card-draw/deck`, {
     enabled: true,
     cards: [
       { cardNumber: LIGHTHOUSE.cardNumber, questionId: a },
       { cardNumber: BAKER.cardNumber, questionId: b },
       { cardNumber: FESTIVALS.cardNumber, questionId: c },
+      { cardNumber: DARE.cardNumber, questionId: d },
     ],
   });
   assert.equal(deck.status, 200, JSON.stringify(deck.body));
@@ -424,29 +430,27 @@ describe("Card Draw on two phones — card 07, short fill-in, and a pass", () =>
   });
 });
 
-describe("Card Draw on two phones — card 15, ordering", () => {
+describe("Card Draw on two phones — card 15, a second multiple choice", () => {
   let roundId: number;
 
-  it("hands both phones the items out of order", async () => {
+  it("hands both phones the same choices and no answer key", async () => {
     roundId = await openCard(host, game, FESTIVALS.cardNumber);
     for (const player of [wren, tom]) {
       const snapshot = await view(player, game);
       assertPhoneSafe(snapshot, "card 15 open");
-      assert.equal(snapshot.round!.question!.questionType, "ordering");
-      const items = snapshot.round!.question!.options!.items as string[];
-      assert.deepEqual([...items].sort(), [...FESTIVALS_IN_ORDER].sort());
-      assert.notDeepEqual(items, FESTIVALS_IN_ORDER);
+      assert.equal(snapshot.round!.question!.questionType, "multiple_choice");
+      const choices = snapshot.round!.question!.options!.choices as string[];
+      assert.deepEqual([...choices].sort(), [...FESTIVAL_CHOICES].sort());
+      assert.equal(snapshot.round!.performance, null);
       assert.equal(snapshot.round!.submittedAnswer, null);
       assert.equal(snapshot.round!.result, null);
     }
   });
 
-  it("scores the whole order or nothing", async () => {
-    const [first, second, third, fourth] = FESTIVALS_IN_ORDER as [string, string, string, string];
-    const nearly = [second, first, third, fourth].join("|");
-    assert.equal((await send(wren, game, roundId, { answer: nearly })).status, 201);
-    assert.equal((await send(tom, game, roundId, { answer: FESTIVALS_IN_ORDER.join("|") })).status, 201);
-    assert.equal((await view(wren, game)).round!.submittedAnswer, nearly);
+  it("gives the point for the right choice only, and never shows a phone the right one", async () => {
+    assert.equal((await send(wren, game, roundId, { answer: FESTIVAL_WRONG })).status, 201);
+    assert.equal((await send(tom, game, roundId, { answer: FESTIVALS.correctAnswer })).status, 201);
+    assert.equal((await view(wren, game)).round!.submittedAnswer, FESTIVAL_WRONG);
 
     await hostStep(host, game, roundId, "lock");
     await hostStep(host, game, roundId, "reveal");
@@ -456,9 +460,59 @@ describe("Card Draw on two phones — card 15, ordering", () => {
     assertPhoneSafe(forTom, "card 15 revealed");
     assert.deepEqual(forWren.round!.result, { points: 0, totalScore: 2 });
     assert.deepEqual(forTom.round!.result, { points: 1, totalScore: 1 });
-    // The phone that got it wrong is shown its own order, never the right one.
-    assert.equal(forWren.round!.submittedAnswer, nearly);
-    assert.equal(JSON.stringify(forWren).includes(FESTIVALS_IN_ORDER.join("|")), false);
+    // The phone that got it wrong is shown its own choice, and nothing marks the right one.
+    assert.equal(forWren.round!.submittedAnswer, FESTIVAL_WRONG);
+    await hostStep(host, game, roundId, "draw-next");
+  });
+});
+
+describe("Card Draw on two phones — card 09, a dare", () => {
+  let roundId: number;
+
+  it("shows both phones the dare with nothing to answer", async () => {
+    roundId = await openCard(host, game, DARE.cardNumber);
+    for (const player of [wren, tom]) {
+      const snapshot = await view(player, game);
+      assertPhoneSafe(snapshot, "card 09 open");
+      assert.equal(snapshot.round!.question!.questionType, "dare");
+      assert.equal(snapshot.round!.question!.questionText, DARE.questionText);
+      assert.equal(snapshot.round!.question!.options, null);
+      assert.deepEqual(snapshot.round!.performance, { performerName: null, isPerformer: false, points: null });
+      assert.equal(stage(snapshot), "performing");
+    }
+  });
+
+  it("takes no answer and no pass from a phone", async () => {
+    for (const body of [{ answer: "Performed" }, { answer: "done" }, { pass: true }]) {
+      const res = await send(tom, game, roundId, body);
+      assert.equal(res.status, 409, JSON.stringify(res.body));
+      assert.equal(res.body.code, "no_answers_on_card");
+    }
+    assert.equal((await view(tom, game)).round!.submittedAnswer, null);
+    const { rows } = await pool.query("SELECT 1 FROM card_draw_submissions WHERE round_id = $1", [roundId]);
+    assert.equal(rows.length, 0);
+  });
+
+  it("cannot be awarded from a phone", async () => {
+    const res = await asPlayer(tom).post(`${roundPath(game, roundId)}/award`, { userId: tom.userId, points: 5 });
+    assert.ok([401, 403].includes(res.status), `${res.status} ${JSON.stringify(res.body)}`);
+    assert.equal(stage(await view(tom, game)), "performing");
+  });
+
+  it("shows every phone who drew it and the points the host gave", async () => {
+    const awarded = await asHost(host).post(`${roundPath(game, roundId)}/award`, { userId: tom.userId, points: 3 });
+    assert.equal(awarded.status, 200, JSON.stringify(awarded.body));
+
+    const forWren = await view(wren, game);
+    const forTom = await view(tom, game);
+    assertPhoneSafe(forWren, "card 09 awarded");
+    assertPhoneSafe(forTom, "card 09 awarded");
+    assert.equal(stage(forWren), "revealed");
+    assert.deepEqual(forTom.round!.performance, { performerName: tom.name, isPerformer: true, points: 3 });
+    assert.deepEqual(forTom.round!.result, { points: 3, totalScore: 4 });
+    // Wren watched: the award is shown, and Wren's own total does not move.
+    assert.deepEqual(forWren.round!.performance, { performerName: tom.name, isPerformer: false, points: 3 });
+    assert.deepEqual(forWren.round!.result, { points: 0, totalScore: 2 });
   });
 });
 
@@ -478,8 +532,11 @@ describe("Card Draw on two phones — the end of the game", () => {
       const results = await asPlayer(player).get(`/api/games/${game.id}/results`);
       assert.equal(results.status, 200, JSON.stringify(results.body));
       assert.deepEqual(
-        results.body.participants.map((row: { userName: string; totalScore: number; rank: number }) => [row.userName, row.totalScore, row.rank]),
-        [[wren.name, 2, 1], [tom.name, 1, 2]],
+        results.body.participants
+          .map((row: { userName: string; totalScore: number; rank: number }) => [row.userName, row.totalScore, row.rank])
+          .sort(),
+        // Tom's dare was worth three points, which puts Tom first.
+        [[wren.name, 2, 2], [tom.name, 4, 1]].sort(),
       );
     }
     // The game is over: nothing more can be sent.
@@ -490,7 +547,7 @@ describe("Card Draw on two phones — the end of the game", () => {
 
 describe("An ordinary self-paced game beside it", () => {
   it("still hands a player every question at once and scores each answer straight away", async () => {
-    const ordinary = await seedDraft(host.id, LOCAL_DECK);
+    const ordinary = await seedDraft(host.id, LOCAL_TRIVIA_CARDS);
     const live = await asHost(host).patch(`/api/games/${ordinary.id}`, { status: "active", hostPlaysAlong: false });
     assert.equal(live.status, 200, JSON.stringify(live.body));
     assert.equal(live.body.playMode, "self_paced");
@@ -502,7 +559,7 @@ describe("An ordinary self-paced game beside it", () => {
 
     // Any order: the last question first, then the first.
     for (const [questionId, answer, points] of [
-      [ordinary.questionIds[2]!, FESTIVALS_IN_ORDER.join("|"), true],
+      [ordinary.questionIds[2]!, FESTIVALS.correctAnswer, true],
       [ordinary.questionIds[0]!, "Mossford", false],
     ] as Array<[number, string, boolean]>) {
       const res = await asPlayer(player).post(`/api/games/${ordinary.id}/answers`, { questionId, userAnswer: answer, timeTaken: 3 });

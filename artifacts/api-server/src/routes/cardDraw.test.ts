@@ -40,7 +40,7 @@ const roomCode = (tag: string) => `CD${tag}${String(Date.now()).slice(-6)}${Stri
 const CORRECT_BAKER = "Odessa Plumtree";
 const ALTERNATE_BAKER = "Dessa Plumtree";
 const BAKER_SOURCE = "Brindlewick Gazette baker profile";
-const FESTIVALS_IN_ORDER = ["Frostlight", "Petalfall", "Emberwake", "Duskmeet"];
+const FESTIVALS = ["Frostlight", "Petalfall", "Emberwake", "Duskmeet"];
 
 type Host = { id: number; token: string };
 type Player = { userId: number; name: string; cookie: string[] };
@@ -84,10 +84,10 @@ const STANDARD_CARDS = [
   },
   {
     number: 18,
-    type: "ordering",
-    text: "Put these fictional festivals in calendar order.",
-    correct: FESTIVALS_IN_ORDER.join("|"),
-    options: { items: FESTIVALS_IN_ORDER },
+    type: "multiple_choice",
+    text: "Which of these fictional festivals comes first in the year?",
+    correct: FESTIVALS[0],
+    options: { choices: [FESTIVALS[2], FESTIVALS[0], FESTIVALS[3], FESTIVALS[1]] },
   },
   // Not a Card Draw type: this card can be in a deck but cannot be played.
   { number: 11, type: "true_false", text: "Fictional true or false?", correct: "true", options: null },
@@ -525,21 +525,23 @@ describe("Card Draw — answering the card in play", () => {
     assert.equal((await storedSubmissions(roundId)).filter((row) => row.user_id === pip.userId).length, 1);
   });
 
-  it("checks an ordering answer and a fill-in against their own cards", async () => {
+  it("checks a multiple-choice answer and a fill-in against their own cards", async () => {
     await closeRoundInPlay(game.id);
-    const ordering = await openCard(owner, game, 18);
-    assert.equal(ordering.status, 201, JSON.stringify(ordering.body));
-    const orderingRound = ordering.body.round.roundId;
+    const choice = await openCard(owner, game, 18);
+    assert.equal(choice.status, 201, JSON.stringify(choice.body));
+    const choiceRound = choice.body.round.roundId;
 
-    const shown = ordering.body.round.question.options.items as string[];
-    assert.deepEqual([...shown].sort(), [...FESTIVALS_IN_ORDER].sort());
-    assert.notDeepEqual(shown, FESTIVALS_IN_ORDER, "the prompt must not list items in the correct order");
+    const shown = choice.body.round.question.options.choices as string[];
+    assert.deepEqual([...shown].sort(), [...FESTIVALS].sort());
 
-    const incomplete = await submit(pip, game, orderingRound, { answer: "Frostlight|Petalfall" });
-    assert.equal(incomplete.status, 400);
-    const complete = await submit(pip, game, orderingRound, { answer: "Duskmeet|Emberwake|Petalfall|Frostlight" });
-    assert.equal(complete.status, 201, JSON.stringify(complete.body));
-    assert.equal(complete.body.submittedAnswer, "Duskmeet|Emberwake|Petalfall|Frostlight");
+    // Several choices in one answer, as an ordering card once took, is not an answer.
+    const several = await submit(pip, game, choiceRound, { answer: FESTIVALS.join("|") });
+    assert.equal(several.status, 400);
+    const elsewhere = await submit(pip, game, choiceRound, { answer: "Quillhaven" });
+    assert.equal(elsewhere.status, 400);
+    const one = await submit(pip, game, choiceRound, { answer: FESTIVALS[3] });
+    assert.equal(one.status, 201, JSON.stringify(one.body));
+    assert.equal(one.body.submittedAnswer, FESTIVALS[3]);
 
     await closeRoundInPlay(game.id);
     const fillIn = await openCard(owner, game, 7);
@@ -646,7 +648,7 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
       assert.deepEqual(Object.keys(view).sort(), ["gameId", "phase", "revision", "round"]);
       assert.deepEqual(
         Object.keys(view.round).sort(),
-        ["cardKind", "cardNumber", "predictedAnswer", "prediction", "question", "result", "roundId", "roundNumber", "submittedAnswer"],
+        ["cardKind", "cardNumber", "performance", "predictedAnswer", "prediction", "question", "result", "roundId", "roundNumber", "submittedAnswer"],
       );
       // The player's own award is only ever filled in at the reveal.
       assert.equal(view.round.result, null);
@@ -714,8 +716,6 @@ describe("Card Draw — the shared screen, private answers and the lock", () => 
     const keys = allKeys(forHost.body);
     assert.equal(keys.has("correctAnswer"), false);
     assert.equal(keys.has("alternateAnswers"), false);
-    const ordering = forHost.body.find((question: { questionType: string }) => question.questionType === "ordering");
-    assert.notDeepEqual(ordering.options.items, FESTIVALS_IN_ORDER);
   });
 
   it("refuses the self-paced answer routes, which would grade on the spot", async () => {
@@ -1047,7 +1047,7 @@ describe("Card Draw — ordinary games are untouched", () => {
     // A draft whose cards can all be played: a deck with a card that cannot is not started.
     const cardDraw = await track(seedGame({
       code: roomCode("H"), ownerId: owner.id, status: "waiting", launched: false,
-      cards: STANDARD_CARDS.filter((card) => ["multiple_choice", "write_in", "ordering"].includes(card.type)),
+      cards: STANDARD_CARDS.filter((card) => ["multiple_choice", "write_in"].includes(card.type)),
     }));
 
     const regular = await asHost(owner).patch(`/api/games/${hostAndPlay.id}`, { status: "active", hostPlaysAlong: true });

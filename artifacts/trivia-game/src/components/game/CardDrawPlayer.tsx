@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Hourglass, Loader2, Lock, Sparkles, Trophy, WifiOff } from "lucide-react";
+import { Check, Eye, Hourglass, Loader2, Lock, Sparkles, Trophy, WifiOff } from "lucide-react";
 import { COPY } from "@workspace/copy";
 import type { CardDrawPlayerRound, CardDrawPlayerView } from "@workspace/api-client-react";
 import {
   CardDrawSubmitRefused,
   cardDrawPendingRetry,
+  cardDrawPerformanceScoreColor,
+  cardDrawPlayerPerformance,
   cardDrawPlayerPrediction,
   cardDrawPlayerScreen,
   cardDrawSubmitErrorMessage,
@@ -31,7 +33,7 @@ type Props = {
   imageUrl: string | null;
   /**
    * The answer control for the card in play — the player page's own multiple
-   * choice, fill-in and ordering controls.
+   * choice and fill-in controls.
    */
   renderInput: (
     round: CardDrawPlayerRound,
@@ -53,6 +55,9 @@ const PANEL = {
  * total only once the host has revealed the card.
  * On a prediction card the featured player picks two choices and sends them
  * together; everyone else guesses the featured player's answer.
+ * A dare or story card is performed at the table by whoever drew it: there
+ * is nothing to answer, and once the host has scored it every phone shows
+ * who drew the card and the points they were given.
  * The mobile twin is artifacts/mobile/components/game/CardDrawPlayer.tsx.
  */
 export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Props) {
@@ -69,6 +74,8 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
   const retry = cardDrawPendingRetry(failed, snapshot, screen);
   // Set only while the card in play is a prediction card.
   const prediction = cardDrawPlayerPrediction(snapshot, receipt);
+  // Set only while the card in play is a dare or story card.
+  const performance = cardDrawPlayerPerformance(snapshot);
   const predictionChoices = ((round?.question?.options as { choices?: unknown } | null)?.choices as unknown[] | undefined ?? [])
     .filter((choice): choice is string => typeof choice === "string");
 
@@ -88,21 +95,15 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
     });
   };
 
-  const shown = describeCardDrawAnswer(screen.answer, round?.question?.questionType);
+  const shown = describeCardDrawAnswer(screen.answer);
   const yourAnswer = (
     <div className="space-y-1">
       <p className="text-[11px] font-bold uppercase" style={{ letterSpacing: ".12em", color: "#a3aec2" }}>
         {COPY.cardDrawPlay.yourAnswer}
       </p>
-      {shown.kind === "list" ? (
-        <ol className="list-decimal space-y-0.5 pl-5 text-left text-[15px] font-semibold text-white">
-          {shown.items.map((item) => <li key={item} className="break-words">{item}</li>)}
-        </ol>
-      ) : (
-        <p className="break-words text-[15px] font-semibold" style={{ color: shown.kind === "none" ? "#a3aec2" : "#ffffff" }}>
-          {shown.kind === "none" ? COPY.cardDrawPlay.noAnswer : shown.text}
-        </p>
-      )}
+      <p className="break-words text-[15px] font-semibold" style={{ color: shown.kind === "none" ? "#a3aec2" : "#ffffff" }}>
+        {shown.kind === "none" ? COPY.cardDrawPlay.noAnswer : shown.text}
+      </p>
       {/* The featured player's second choice, sent together with the first. */}
       {prediction?.role === "featured" && shown.kind !== "none" && prediction.predictedAnswer && (
         <>
@@ -140,6 +141,11 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
       {prediction?.role === "guesser" && (
         <p className="text-sm font-semibold" style={{ color: "#ffe500" }} data-testid="card-draw-predict-hint">
           {COPY.cardDrawPlay.predictGuessHint(prediction.featuredName ?? COPY.cardDrawPlay.featuredFallback)}
+        </p>
+      )}
+      {performance && screen.stage === "performing" && (
+        <p className="text-sm font-semibold" style={{ color: "#ffe500" }} data-testid="card-draw-perform-hint">
+          {COPY.cardDrawPlay.performHints[performance.kind]}
         </p>
       )}
       {imageUrl && (
@@ -292,12 +298,25 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
       );
       break;
 
+    case "performing":
+      body = round && (
+        <div className="space-y-5">
+          {prompt}
+          <div className="rounded-[20px] p-6 text-center space-y-4" style={PANEL} role="status">
+            <Eye className="mx-auto h-9 w-9" style={{ color: "#00ddff" }} />
+            <h3 className="text-xl font-bold">{COPY.cardDrawPlay.performWaitingTitle}</h3>
+            <p className="text-muted-foreground text-sm">{COPY.cardDrawPlay.performWaitingBody}</p>
+          </div>
+        </div>
+      );
+      break;
+
     case "revealed":
       body = round && (
         <div className="space-y-5">
           {prompt}
           <div className="rounded-[20px] p-6 text-center space-y-4" style={PANEL} role="status">
-            {screen.result && (
+            {screen.result && !performance && (
               <h3
                 className="text-3xl font-extrabold"
                 style={{ color: screen.result.points > 0 ? "#00ddff" : "#a3aec2" }}
@@ -307,7 +326,40 @@ export function CardDrawPlayer({ sync, gameStatus, imageUrl, renderInput }: Prop
                   : COPY.cardDrawPlay.awardNone}
               </h3>
             )}
-            {yourAnswer}
+            {/* A dare or story card: every phone shows who drew it and what the host gave them. */}
+            {performance ? (
+              <>
+                <p className="break-words text-[15px] font-semibold text-white" data-testid="card-draw-performed-by">
+                  {performance.isPerformer || performance.performerName === null
+                    ? COPY.cardDrawPlay.performedByYou
+                    : COPY.cardDrawPlay.performedBy(performance.performerName)}
+                </p>
+                {performance.points !== null && (
+                  <div
+                    className="rounded-2xl border-2 px-4 py-5"
+                    style={{
+                      borderColor: cardDrawPerformanceScoreColor(performance.points),
+                      backgroundColor: `${cardDrawPerformanceScoreColor(performance.points)}1f`,
+                    }}
+                    data-testid="card-draw-performed-award"
+                  >
+                    <p
+                      className="text-7xl font-black leading-none tabular-nums"
+                      style={{ color: cardDrawPerformanceScoreColor(performance.points) }}
+                    >
+                      {performance.points}
+                    </p>
+                    <p className="mt-2 text-base font-extrabold uppercase tracking-wider text-white">
+                      {COPY.cardDraw.performancePoints(performance.points)}
+                      {" · "}
+                      {performance.points === 0
+                        ? COPY.cardDraw.performancePassLabel
+                        : COPY.cardDraw.performanceScoreLabels[performance.points] ?? ""}
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : yourAnswer}
             {screen.result && (
               <p className="text-base font-bold" style={{ color: "#ffe500" }}>
                 {COPY.cardDrawPlay.total(screen.result.totalScore)}

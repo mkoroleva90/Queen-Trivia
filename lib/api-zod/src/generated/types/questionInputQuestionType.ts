@@ -21,4 +21,6 @@ export const QuestionInputQuestionType = {
   image_hotspot: 'image_hotspot',
   short_response: 'short_response',
   prediction: 'prediction',
+  dare: 'dare',
+  story: 'story',
 } as const;

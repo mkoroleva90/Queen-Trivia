@@ -861,7 +861,7 @@ components:
         questionText: { type: string, minLength: 1 }
         questionType:
           type: string
-          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction]
+          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction, dare, story]
         # Empty only for a prediction question, which has no correct answer.
         # The server requires it for every other type.
         correctAnswer: { type: string }
@@ -881,7 +881,7 @@ components:
         questionText: { type: string, minLength: 1 }
         questionType:
           type: string
-          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction]
+          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction, dare, story]
         # Empty only for a prediction question, which has no correct answer.
         # The server requires it for every other type.
         correctAnswer: { type: string }
@@ -1019,7 +1019,7 @@ components:
         questionText: { type: string }
         questionType:
           type: string
-          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction]
+          enum: [multiple_choice, write_in, matching, image_recognition, true_false, multi_select, ordering, slider, image_hotspot, short_response, prediction, dare, story]
         correctAnswer: { type: string }
         options:
           type: ["object", "null"]
@@ -1179,7 +1179,7 @@ components:
         questionText: { type: string }
         questionType:
           type: string
-          enum: [multiple_choice, write_in, ordering, prediction]
+          enum: [multiple_choice, write_in, prediction, dare, story]
         options:
           type: ["object", "null"]
           additionalProperties: true
@@ -1200,10 +1200,18 @@ components:
           type: string
           enum: [featured, guesser]
         featuredName: { type: ["string", "null"] }
+    CardDrawPlayerPerformance:
+      description: A dare or story card as one player sees it. Who performed it and the points the host gave them (0 to 5), once the host has said, and whether that is this player.
+      type: object
+      required: [performerName, isPerformer, points]
+      properties:
+        performerName: { type: ["string", "null"] }
+        isPerformer: { type: boolean }
+        points: { type: ["integer", "null"], minimum: 0, maximum: 5 }
     CardDrawPlayerRound:
       description: The active round as one player sees it. Their own submission only, and after the host reveals the card their own award and total; never the official answer or other players' answers.
       type: object
-      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer, predictedAnswer, prediction, result]
+      required: [roundId, roundNumber, cardNumber, cardKind, question, submittedAnswer, predictedAnswer, prediction, performance, result]
       properties:
         roundId: { type: integer }
         roundNumber: { type: integer }
@@ -1219,6 +1227,10 @@ components:
         prediction:
           oneOf:
             - $ref: "#/components/schemas/CardDrawPlayerPrediction"
+            - type: "null"
+        performance:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawPlayerPerformance"
             - type: "null"
         result:
           oneOf:
@@ -1305,10 +1317,18 @@ components:
         topChoices:
           type: ["array", "null"]
           items: { type: string }
+    CardDrawHostPerformance:
+      description: A dare or story card on the host screen. Who performed it and the points the host gave them (0 to 5), once the host has awarded the card.
+      type: object
+      required: [performerUserId, performerName, points]
+      properties:
+        performerUserId: { type: ["integer", "null"] }
+        performerName: { type: ["string", "null"] }
+        points: { type: ["integer", "null"], minimum: 0, maximum: 5 }
     CardDrawHostRound:
       description: The active round as the host screen sees it. results stays null until the round is revealed. The answer key is never here; it is shown only in final results.
       type: object
-      required: [roundId, roundNumber, cardNumber, cardKind, question, openedAt, lockedAt, revealedAt, submissions, results, prediction]
+      required: [roundId, roundNumber, cardNumber, cardKind, question, openedAt, lockedAt, revealedAt, submissions, results, prediction, performance]
       properties:
         roundId: { type: integer }
         roundNumber: { type: integer }
@@ -1333,6 +1353,10 @@ components:
         prediction:
           oneOf:
             - $ref: "#/components/schemas/CardDrawHostPrediction"
+            - type: "null"
+        performance:
+          oneOf:
+            - $ref: "#/components/schemas/CardDrawHostPerformance"
             - type: "null"
     CardDrawHostView:
       description: The host screen's view of a Card Draw game. Standings change only when a round is revealed.
@@ -1409,31 +1433,27 @@ components:
             $ref: "#/components/schemas/CardDrawDeckCard"
     CardDrawImportCardInput:
       description: >-
-        One card of an imported deck, as the host confirmed it. Every answer key
-        in it was given by the host. correctChoice is the position of the right
-        choice of a multiple-choice card, acceptedAnswer and aliases are the
-        accepted texts of a fill-in card, and orderConfirmed says the choices of
-        an ordering card are listed in the correct order.
+        One card of an imported deck, as the host confirmed it. A trivia card is
+        multiple choice when it has choices and a short fill-in when it has none;
+        either way acceptedAnswer is its answer, read from the file or given by
+        the host, and aliases are other accepted spellings of a fill-in. A
+        predict card has choices and no answer. A dare or story card has only
+        its prompt.
       type: object
-      required: [cardNumber, format, prompt, choices, correctChoice, acceptedAnswer, aliases, orderConfirmed, scene]
+      required: [cardNumber, format, prompt, choices, acceptedAnswer, aliases]
       properties:
         cardNumber: { type: integer }
         format:
           type: string
-          enum: [multiple_choice, write_in, ordering, prediction, volunteer_scene]
+          enum: [trivia, dare, predict, story]
         prompt: { type: string }
         choices:
           type: array
           items: { type: string }
-        correctChoice:
-          type: integer
-          nullable: true
         acceptedAnswer: { type: string }
         aliases:
           type: array
           items: { type: string }
-        orderConfirmed: { type: boolean }
-        scene: { type: string }
     CardDrawImportInput:
       description: >-
         A whole deck read from a CSV on the host's device and confirmed by the

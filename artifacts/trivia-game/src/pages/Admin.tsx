@@ -19,6 +19,7 @@ import {
   type PlayerAnswerRow,
 } from "@workspace/live-tally";
 import { COPY } from "@workspace/copy";
+import { isCardDrawPerformanceType, questionTypesOffered } from "@workspace/card-draw-setup";
 import { QuestionBreakdown } from "@/components/admin/QuestionBreakdown";
 import { AiToolsDialog } from "@/components/admin/AiToolsDialog";
 import { ImportOpenTdbDialog } from "@/components/admin/ImportOpenTdbDialog";
@@ -240,8 +241,11 @@ const DEFAULT_POINTS: Record<QuestionType, number> = {
  slider: 10,
  image_hotspot: 15,
  short_response: 10,
- // Card Draw scores every card one point.
+ // A prediction card scores one point.
  prediction: 1,
+ // A dare or a story can earn up to five points: the host gives 0 to 5.
+ dare: 5,
+ story: 5,
 };
 const emptyForm: QuestionFormState = {
     questionText: "",
@@ -517,6 +521,10 @@ export function buildPayload(form: QuestionFormState, orderIndex: number) {
         const choices = form.choices.map((c) => c.trim()).filter(Boolean);
         return { ...base, options: { choices }, correctAnswer: "" };
     }
+    // A dare or story question is its text: nothing to answer.
+    if (isCardDrawPerformanceType(form.questionType)) {
+        return { ...base, options: null, correctAnswer: "" };
+    }
 if (form.questionType === "ordering") {
     const items = form.orderingItems.map((item) => item.trim());
     return {
@@ -661,6 +669,8 @@ export function validateForm(form: QuestionFormState): string | null {
         const choices = form.choices.map((c) => c.trim()).filter(Boolean);
         if (choices.length < 2) return COPY.questionEditor.specialist.prediction.minError;
         if (new Set(choices).size !== choices.length) return COPY.questionEditor.specialist.prediction.uniqueError;
+    } else if (isCardDrawPerformanceType(form.questionType)) {
+        // The text is the whole card.
     } else if (form.questionType === "ordering") {
         const items = form.orderingItems.map((item) => item.trim());
         if (items.length < 3) return COPY.questionEditor.specialist.ordering.minError;
@@ -742,6 +752,8 @@ const TYPE_META: Record<
  image_hotspot: { label: COPY.questionType.image_hotspot, Icon: ImageIcon, color: "text-rose-400" },
  short_response: { label: COPY.questionType.short_response, Icon: PenLine, color: "text-violet-400" },
  prediction: { label: COPY.questionType.prediction, Icon: Sparkles, color: "text-pink-400" },
+ dare: { label: COPY.questionType.dare, Icon: Sparkles, color: "text-orange-400" },
+ story: { label: COPY.questionType.story, Icon: PenLine, color: "text-sky-400" },
 };
 
 
@@ -768,7 +780,11 @@ function QuestionForm({
  pending: boolean;
  submitLabel: string;
  onFillWithAi?: (type: QuestionType) => Promise<QuestionFormState | null>;
- /** Offer the Prediction type: only a Card Draw game can play one. */
+ /**
+  * Editing a Card Draw game: offer only the types a card can be (multiple
+  * choice, write-in, prediction, dare and story). Any other game is not
+  * offered prediction, dare or story, which only Card Draw can play.
+  */
  allowPrediction?: boolean;
 }) {
  const [form, setForm] = useState<QuestionFormState>(initial);
@@ -818,9 +834,7 @@ return (
   <div className="space-y-2">
    <Label>{COPY.questionEditor.typeLabel}</Label>
    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-    {(Object.keys(TYPE_META) as QuestionType[])
-     // A question that already is a prediction keeps its type on show.
-     .filter((t) => t !== "prediction" || allowPrediction || form.questionType === "prediction")
+    {questionTypesOffered(Object.keys(TYPE_META) as QuestionType[], allowPrediction, form.questionType)
      .map((t) => {
      const { label, Icon, color } = TYPE_META[t];
      const active = form.questionType === t;
@@ -841,8 +855,8 @@ return (
       );
   })}
     </div>
-    {/* A prediction question is about the people at the table: nothing to generate. */}
-    {onFillWithAi && form.questionType !== "prediction" && (
+    {/* A prediction, dare or story question is about the people at the table: nothing to generate. */}
+    {onFillWithAi && form.questionType !== "prediction" && !isCardDrawPerformanceType(form.questionType) && (
      <Button
       type="button"
       variant="outline"
@@ -960,6 +974,13 @@ return (
   {/* ── Prediction (Card Draw): choices only, no correct answer ── */}
   {form.questionType === "prediction" && (
     <PredictionChoicesEditor choices={form.choices} onChange={(choices) => set("choices", choices)} />
+  )}
+
+  {/* ── Dare and story (Card Draw): the text is the whole card ── */}
+  {isCardDrawPerformanceType(form.questionType) && (
+    <p className="text-xs text-muted-foreground" data-testid="question-performance-help">
+      {COPY.questionEditor.specialist.performance[form.questionType]}
+    </p>
   )}
 
   {(form.questionType === "ordering"
@@ -1374,7 +1395,7 @@ return (
     <span className="text-xs text-accent font-semibold flex items-center gap-0.5">
      <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
     </span>
-    {q.questionType !== "matching" && q.questionType !== "prediction" && (
+    {q.questionType !== "matching" && q.questionType !== "prediction" && !isCardDrawPerformanceType(q.questionType) && (
         <span className="text-xs text-muted-foreground truncate max-w-[200px]">
          {COPY.gameEditor.answerPrefix}: <span className="text-secondary">{q.correctAnswer}</span>
         </span>
@@ -2817,7 +2838,7 @@ return (
             <Star className="h-3 w-3" /> {COPY.gameplay.ptsLine(q.points)}
             </span>
            </div>
-           {q.questionType !== "matching" && q.questionType !== "prediction" && (
+           {q.questionType !== "matching" && q.questionType !== "prediction" && !isCardDrawPerformanceType(q.questionType) && (
             <p className="text-xs text-muted-foreground">
            {COPY.gameEditor.answerPrefix}: <span className="text-secondary font-medium">{q.correctAnswer}</span>
            </p>
@@ -2937,6 +2958,7 @@ return (
         {editingQuestion && (
         <QuestionForm
          key={editingQuestion.id}
+         allowPrediction={games.find((g) => g.id === selectedGameId)?.playMode === "card_draw"}
                 initial={formFromQuestion(editingQuestion)}
                 pending={updateQuestion.isPending}
                 submitLabel={COPY.btn.saveChanges}

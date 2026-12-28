@@ -7,9 +7,30 @@ import { decodeHtml } from "./decodeHtml.ts";
 import { containsBannedContent } from "./contentFilter.ts";
 import { gradeAnswer } from "./grading.ts";
 
-/** Question types a card can hold today. */
-export const CARD_DRAW_QUESTION_TYPES = ["multiple_choice", "write_in", "ordering", "prediction"] as const;
+/**
+ * Question types a card can hold. Players see four kinds of card: trivia
+ * (multiple choice when it has choices, short fill-in when it has none),
+ * predict, dare and story.
+ */
+export const CARD_DRAW_QUESTION_TYPES = ["multiple_choice", "write_in", "prediction", "dare", "story"] as const;
 export type CardDrawQuestionType = (typeof CARD_DRAW_QUESTION_TYPES)[number];
+
+/**
+ * Dare and story cards: the player who drew the card performs it, and the
+ * host says who that was and awards one point or none. Nobody answers on a
+ * phone, and there is no stored correct answer. They exist only in Card Draw
+ * games.
+ */
+export const CARD_DRAW_PERFORMANCE_TYPES = ["dare", "story"] as const;
+export type CardDrawPerformanceType = (typeof CARD_DRAW_PERFORMANCE_TYPES)[number];
+
+export function isCardDrawPerformanceType(value: string): value is CardDrawPerformanceType {
+  return (CARD_DRAW_PERFORMANCE_TYPES as readonly string[]).includes(value);
+}
+
+export function isCardDrawPerformance(question: { questionType: string }): boolean {
+  return isCardDrawPerformanceType(question.questionType);
+}
 
 /**
  * A prediction card: choices to pick from and no stored correct answer. One
@@ -31,6 +52,12 @@ export const CARD_DRAW_PASS = "";
 
 /** A fully correct response scores this. Nothing else scores anything. */
 export const CARD_DRAW_POINTS = 1;
+
+/**
+ * The most the host can give the player who drew a dare or story card. The
+ * host gives a whole number from 0 (a pass) up to this.
+ */
+export const CARD_DRAW_PERFORMANCE_MAX_POINTS = 5;
 
 /** Most cards a game can hold. Smaller decks are fine. */
 export const CARD_DRAW_MAX_CARDS = 18;
@@ -121,11 +148,6 @@ export function cardDrawPredictionChoices(question: StoredQuestion): string[] {
   return choicesOf(question) ?? [];
 }
 
-/** The items of an ordering card. Their stored order is the answer key. */
-function itemsOf(question: StoredQuestion): string[] | null {
-  return stringList(optionsOf(question).items);
-}
-
 export function isCardDrawQuestionType(value: string): value is CardDrawQuestionType {
   return (CARD_DRAW_QUESTION_TYPES as readonly string[]).includes(value);
 }
@@ -140,10 +162,6 @@ export function isPlayableCardDrawQuestion(question: StoredQuestion): boolean {
     const choices = choicesOf(question);
     return choices !== null && choices.length >= 2 && new Set(choices).size === choices.length;
   }
-  if (question.questionType === "ordering") {
-    const items = itemsOf(question);
-    return items !== null && items.length >= 2 && new Set(items).size === items.length;
-  }
   return true;
 }
 
@@ -156,8 +174,8 @@ export type CardDrawAnswerCheck =
  * form that is stored. This says nothing about whether the answer is right.
  *
  *  - multiple choice and prediction: exactly one of the card's choices
- *  - ordering: every item once, separated by "|"
  *  - short fill-in: some text, up to CARD_DRAW_WRITE_IN_MAX_LENGTH characters
+ *  - dare and story: nothing is ever accepted, because nobody answers them
  */
 export function checkCardDrawAnswer(question: StoredQuestion, rawAnswer: string): CardDrawAnswerCheck {
   const answer = rawAnswer.trim();
@@ -166,16 +184,6 @@ export function checkCardDrawAnswer(question: StoredQuestion, rawAnswer: string)
   if (question.questionType === "multiple_choice" || question.questionType === CARD_DRAW_PREDICTION_TYPE) {
     const choices = choicesOf(question);
     return choices?.includes(answer) ? { ok: true, answer } : { ok: false, reason: "invalid" };
-  }
-
-  if (question.questionType === "ordering") {
-    const items = itemsOf(question);
-    const parts = answer.split("|").map((part) => part.trim());
-    const complete = items !== null
-      && parts.length === items.length
-      && new Set(parts).size === parts.length
-      && parts.every((part) => items.includes(part));
-    return complete ? { ok: true, answer: parts.join("|") } : { ok: false, reason: "invalid" };
   }
 
   if (question.questionType === "write_in") {
@@ -193,19 +201,19 @@ export function checkCardDrawAnswer(question: StoredQuestion, rawAnswer: string)
  *
  *  - multiple choice and short fill-in: the answer, or one of the question's
  *    accepted alternates, compared without case, accents or punctuation
- *  - ordering: every item in its correct place
  *
  * A pass is never correct. Any other question type is never graded here, so
  * this cannot reach AI grading or leave anything for manual review. A
  * prediction card has no answer to grade against: it is scored by
- * scoreCardDrawPrediction instead.
+ * scoreCardDrawPrediction instead. A dare or story card is awarded by the
+ * host and never graded.
  */
 export async function isCardDrawAnswerCorrect(
   question: StoredQuestion & { correctAnswer: string; questionText: string },
   answer: string,
 ): Promise<boolean> {
   if (answer === CARD_DRAW_PASS || !isCardDrawQuestionType(question.questionType)) return false;
-  if (isCardDrawPrediction(question)) return false;
+  if (isCardDrawPrediction(question) || isCardDrawPerformance(question)) return false;
   const options = optionsOf(question);
   const alternates = Array.isArray(options.alternateAnswers)
     ? options.alternateAnswers.filter((alternate): alternate is string => typeof alternate === "string")

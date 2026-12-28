@@ -10,9 +10,8 @@ export type CardDrawImportCardInputFormat = typeof CardDrawImportCardInputFormat
 
 
 export const CardDrawImportCardInputFormat = {
-  multiple_choice: 'multiple_choice',
-  write_in: 'write_in',
-  ordering: 'ordering',
-  prediction: 'prediction',
-  volunteer_scene: 'volunteer_scene',
+  trivia: 'trivia',
+  dare: 'dare',
+  predict: 'predict',
+  story: 'story',
 } as const;

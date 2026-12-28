@@ -7,6 +7,6 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test src/cardDrawSync.test.ts src/playerScreen.test.ts src/hostScreen.test.ts src/prediction.test.ts"
+    "test": "node --experimental-strip-types --test src/cardDrawSync.test.ts src/playerScreen.test.ts src/hostScreen.test.ts src/prediction.test.ts src/performance.test.ts"
   }
 }

@@ -41,9 +41,9 @@ const CORRECT_BAKER = "Odessa Plumtree";
 const ALTERNATE_BAKER = "Dessa Plumtree";
 const WRONG_BAKER = "Zanzibar Quellfeather";
 const QUESTION_SOURCE = "Brindlewick Gazette baker profile";
-const FESTIVALS_IN_ORDER = ["Frostlight", "Petalfall", "Emberwake", "Duskmeet"];
-/** Two of the four in the right place: still not the complete sequence. */
-const FESTIVALS_PARTLY_RIGHT = ["Frostlight", "Petalfall", "Duskmeet", "Emberwake"];
+const FIRST_FESTIVAL = "Frostlight";
+/** A choice on the card that is not the right one. */
+const LATER_FESTIVAL = "Petalfall";
 
 type Host = { id: number; token: string };
 type Player = { userId: number; name: string; cookie: string[] };
@@ -66,10 +66,10 @@ const BAKER_CARD: Card = {
 };
 const FESTIVAL_CARD: Card = {
   number: 18,
-  type: "ordering",
-  text: "Put these fictional festivals in calendar order.",
-  correct: FESTIVALS_IN_ORDER.join("|"),
-  options: { items: FESTIVALS_IN_ORDER },
+  type: "multiple_choice",
+  text: "Which of these fictional festivals comes first in the year?",
+  correct: FIRST_FESTIVAL,
+  options: { choices: ["Emberwake", LATER_FESTIVAL, FIRST_FESTIVAL, "Duskmeet"] },
 };
 /** A fourth card that stays in the deck and is never drawn. */
 const UNDRAWN_CARD: Card = {
@@ -518,19 +518,18 @@ describe("Card Draw — reveal, draw next and finish for a table of five", () =>
     assert.equal((await playerView(juniper, game)).body.round, null);
   });
 
-  it("gives an ordering card its point only for the complete sequence", async () => {
+  it("gives a second multiple-choice card its point only for the right choice", async () => {
     festivalRoundId = await playToLock(owner, game, 18, [
-      [marigold, { answer: FESTIVALS_IN_ORDER.join("|") }],
-      [thaddeus, { answer: FESTIVALS_PARTLY_RIGHT.join("|") }],
-      [juniper, { answer: FESTIVALS_IN_ORDER.join("|") }],
+      [marigold, { answer: FIRST_FESTIVAL }],
+      [thaddeus, { answer: LATER_FESTIVAL }],
+      [juniper, { answer: FIRST_FESTIVAL }],
     ]);
     const res = await revealRound(owner, game, festivalRoundId);
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual(res.body.round.results, [
-      line(marigold, FESTIVALS_IN_ORDER.join("|"), 1),
-      // Half right earns nothing: no partial credit.
-      line(thaddeus, FESTIVALS_PARTLY_RIGHT.join("|"), 0),
-      line(juniper, FESTIVALS_IN_ORDER.join("|"), 1),
+      line(marigold, FIRST_FESTIVAL, 1),
+      line(thaddeus, LATER_FESTIVAL, 0),
+      line(juniper, FIRST_FESTIVAL, 1),
       line(caspian, "", 0),
       line(ottoline, "", 0),
     ]);
@@ -691,7 +690,7 @@ describe("Card Draw — reveal, draw next and finish for a table of five", () =>
       history.body.map((row: Record<string, unknown>) => [row.questionId, row.userAnswer, row.isCorrect, row.pointsEarned, row.correctAnswer]),
       [
         [game.questionIdByCard.get(7), WRONG_BAKER, false, 0, CORRECT_BAKER],
-        [game.questionIdByCard.get(18), FESTIVALS_IN_ORDER.join("|"), true, 1, FESTIVALS_IN_ORDER.join("|")],
+        [game.questionIdByCard.get(18), FIRST_FESTIVAL, true, 1, FIRST_FESTIVAL],
         [game.questionIdByCard.get(2), LIGHTHOUSE_TOWN, true, 1, LIGHTHOUSE_TOWN],
       ],
     );

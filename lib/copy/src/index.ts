@@ -525,7 +525,7 @@ export const COPY = {
     /** A card points at a question that is not in this game. */
     cardQuestionNotFound: "That question isn't in this game.",
     /** A card holds a question type Card Draw cannot run. */
-    cardTypeNotSupported: 'Cards can be multiple choice, write-in, ordering or prediction questions.',
+    cardTypeNotSupported: 'Cards can be trivia (multiple choice or fill-in), predict, dare or story questions.',
     /** The host tried to start a Card Draw game that has no cards. */
     deckEmpty:         'Give at least one question a card number before starting.',
     /** The host tried to turn on Card Draw for a game the host already plays in. */
@@ -549,8 +549,38 @@ export const COPY = {
     predictionNeedsChoices: 'A prediction question needs at least 2 different choices.',
     /** The host tried to turn off Card Draw while the game holds prediction questions. */
     predictionBlocksOptOut: "Remove this game's prediction questions before turning off Card Draw.",
-    /** A question other than a prediction was saved without a correct answer. */
+    /** A question that is graded against an answer was saved without one. */
     correctAnswerRequired: 'This question needs a correct answer.',
+    // ── Dare and story cards ──
+    /** The host tried to add a dare or story question to a game that does not use Card Draw. */
+    performanceNeedsCardDraw: 'Dare and story questions only work in a Card Draw game.',
+    /** The host tried to turn off Card Draw while the game holds dare or story questions. */
+    performanceBlocksOptOut: "Remove this game's dare and story questions before turning off Card Draw.",
+    /** A player tried to answer a dare or story card on their phone. */
+    performanceNoAnswers: 'Nobody answers this card on a phone. The host awards the points.',
+    /** The host tried to lock or reveal a dare or story card without awarding it. */
+    performanceAwardRequired: 'Choose who drew this card, then give 1 to 5 points, or Pass for 0.',
+    /** The host tried to award a card that is not a dare or story card. */
+    performanceNotThisCard: 'Only a dare or story card is awarded by the host.',
+    /** The host awarded a card to someone who is not a player in this game. */
+    performerNotFound: "That player isn't in this game.",
+    /**
+     * What each score on a dare or story card stands for. The host's five
+     * score buttons and every screen that shows the award read these.
+     */
+    performanceScoreLabels: {
+      1: 'Bare minimum',
+      2: 'Decent effort',
+      3: 'Solid performance',
+      4: 'Highly entertaining',
+      5: 'Legendary',
+    } as Record<number, string>,
+    /** What a pass on a dare or story card is called: 0 points. */
+    performancePassLabel: 'Pass',
+    /** The points the host gave for a dare or story card. */
+    performancePoints: (points: number) => `${points} ${points === 1 ? 'point' : 'points'}`,
+    /** What is recorded as the answer of the player who performed a dare or story card. */
+    performedAnswer: 'Performed',
   },
 
   /**
@@ -686,7 +716,7 @@ export const COPY = {
     /** Where the file goes: nowhere. */
     privacyNote:     'The file is read on this device and is never uploaded. Only the cards you check and confirm are saved to this game.',
     /** What the file has to look like. */
-    columnsNote:     'It needs a header row with Mission, Card title, Challenge and Prompt. Catch or alternate dare and Choice A, B and C are read when they are there. Anything above the header, and any divider or footer rows, are left out.',
+    columnsNote:     'It needs a header row with Mission, Challenge and Prompt. Challenge says what each card is: Trivia, Dare, Predict or Story. Card title, Choice A, B and C and Accepted answer are read when they are there. Anything above the header, and any divider or footer rows, are left out.',
     /** Opens the device's file picker. */
     chooseFileBtn:   'Choose a CSV file',
     /** Label of the paste box. */
@@ -701,7 +731,7 @@ export const COPY = {
       too_large:          'That file is too large to be a deck of cards.',
       unterminated_quote: (line: number) =>
                             `A quotation mark that opens on line ${line} is never closed. Export the sheet again and try once more.`,
-      no_header:          "Couldn't find the header row. It needs columns named Mission, Card title, Challenge and Prompt.",
+      no_header:          "Couldn't find the header row. It needs columns named Mission, Challenge and Prompt.",
       no_cards:           'No cards were found under the header row. Each card needs a mission number, like "MISSION 07 / 18".',
       unreadable:         "Couldn't read that file. Try again, or paste the CSV text instead.",
       pickerUnavailable:  "Couldn't open the file picker on this device. Paste the CSV text instead.",
@@ -710,9 +740,9 @@ export const COPY = {
     /** Heading of the preview. */
     previewTitle:    'Check each card',
     /** Under the heading. */
-    previewIntro:    'Nothing is saved yet. Answers are never filled in for you: give every card its answer, then save the deck.',
+    previewIntro:    'Nothing is saved yet. Check each card: its type, its wording and, for trivia, the answer read from the Accepted answer column. Then save the deck.',
     /** What numbers the deck must have. `first` and `last` are as printed, e.g. "01" and "18". */
-    templateNote:    (first: string, last: string) => `This deck needs cards ${first} to ${last}, each exactly once.`,
+    templateNote:    (first: string, last: string) => `Each card keeps its own number, from ${first} to ${last}. A number can be used once, and numbers can be skipped.`,
     /** How many cards the file held. */
     summaryFound:    (n: number) => `${n} card${n === 1 ? '' : 's'} found`,
     /** How many rows under the header were not cards. */
@@ -721,8 +751,11 @@ export const COPY = {
     summaryReady:    'Every card is ready.',
     /** How many cards still have something to fix. */
     summaryNeeds:    (n: number) => `${n} card${n === 1 ? ' needs' : 's need'} attention`,
-    /** Numbers no card has. `labels` is e.g. "06, 17". */
-    missingNumbers:  (labels: string) => `Missing card numbers: ${labels}`,
+    /** How many cards there are of each type, e.g. "5 Trivia · 5 Predict · 2 Dare · 3 Story". */
+    summaryKinds:    (counts: { trivia: number; predict: number; dare: number; story: number }) =>
+                       `${counts.trivia} Trivia · ${counts.predict} Predict · ${counts.dare} Dare · ${counts.story} Story`,
+    /** Numbers no card has: skipped, which is fine. `labels` is e.g. "06, 17". */
+    missingNumbers:  (labels: string) => `Numbers not in this deck: ${labels}`,
     /** Numbers more than one card has. */
     duplicateNumbers: (labels: string) => `Used more than once: ${labels}`,
     /** Heading of one card. `label` is the number as printed, e.g. "07". */
@@ -736,82 +769,65 @@ export const COPY = {
     /** Label of the card-number field. */
     numberLabel:     'Card number',
     /** Label of the format choice. */
-    formatLabel:     'Format',
+    formatLabel:     'Type',
     /** The formats a card can take. */
     formats: {
-      multiple_choice: 'Multiple choice',
-      write_in:        'Short fill-in',
-      ordering:        'Ordering',
-      prediction:      'Prediction',
-      volunteer_scene: 'Volunteer scene',
+      trivia:  'Trivia',
+      dare:    'Dare',
+      predict: 'Predict',
+      story:   'Story',
     },
-    /** Label of the question text. */
-    promptLabel:     'Question',
+    /** Label of the card's own text, by type. */
+    promptLabels: {
+      trivia:  'Question',
+      predict: 'Question',
+      dare:    'The dare',
+      story:   'What the story is about',
+    },
     /** Label above the choices of a multiple-choice or prediction card. */
     choicesLabel:    'Choices',
-    /** Label above the items of an ordering card. */
-    itemsLabel:      'Items, in the correct order from top to bottom',
     /** Accessible name of one choice's text field. */
     choiceLabel:     (n: number) => `Choice ${n}`,
-    /** Accessible name of one item's text field. */
-    itemLabel:       (n: number) => `Item ${n}`,
     /** Next to the choice marked as the right answer. */
     correctTag:      'Correct',
     /** Accessible name of the control that marks a choice as correct. */
     markCorrectLabel: (n: number) => `Mark choice ${n} as the correct answer`,
     /** Adds an empty choice. */
     addChoice:       'Add a choice',
-    /** Adds an empty item. */
-    addItem:         'Add an item',
     /** Accessible name of the control that removes a choice or item. */
     removeLabel:     (n: number) => `Remove number ${n}`,
-    /** Accessible names of the controls that move an item. */
-    moveUpLabel:     (n: number) => `Move item ${n} up`,
-    moveDownLabel:   (n: number) => `Move item ${n} down`,
     /** Label of the accepted answer of a fill-in card. */
     acceptedLabel:   'Accepted answer',
     /** Label of the other accepted spellings. */
     aliasesLabel:    'Other accepted spellings (optional)',
     /** Under the other accepted spellings. */
     aliasesHelp:     'Separate them with commas.',
-    /** The box the host ticks to say the items are in the right order. */
-    orderConfirmLabel: 'These items are in the correct order',
     /** Under the choices of a prediction card. */
     predictionNote:  'No answer to give. Players guess what the featured player will pick.',
-    /** Label of what a volunteer scene asks for. */
-    sceneLabel:      'What the volunteer does',
-    /** Why a printed card cannot be used as it is. */
-    flags: {
-      truth_or_dare: 'This is a Truth or Dare card. Card Draw has no long answers and no judging, so choose what it becomes: a volunteer scene, or a question.',
-      story_or_dare: 'This is a Story or Dare card. Card Draw has no long answers and no judging, so choose what it becomes: a volunteer scene, or a question.',
-      essay:         'This card asks for a long written answer, which Card Draw does not use. Choose a question format to replace it.',
+    /** Under the choices of a trivia card, saying which of its two forms it is. */
+    triviaChoiceNote: 'This card has choices, so it is multiple choice. Remove every choice to make it a fill-in-the-blank card.',
+    triviaFillInNote: 'This card has no choices, so it is a fill-in-the-blank card. Add choices to make it multiple choice.',
+    /** Under a dare or story card: who does it and how it is scored. */
+    performanceNotes: {
+      dare:  'The player who draws this card does the dare. During the game you choose who that was and give from 1 to 5 points, or Pass for 0.',
+      story: 'The player who draws this card tells the story. During the game you choose who that was and give from 1 to 5 points, or Pass for 0.',
     },
-    /** Label of the catch or alternate dare printed on the card. */
-    alternateLabel:  'Catch or alternate dare on the card',
-    /** Turns a flagged card into a volunteer scene that uses its alternate text. */
-    useSceneBtn:     'Use the alternate as a volunteer scene',
     /** What is wrong with one card. `first`, `last` and `label` are numbers as printed. */
     problems: {
       number_missing:          () => 'Give this card a number.',
       number_out_of_range:     (info: { first: string; last: string }) => `Use a number from ${info.first} to ${info.last}.`,
       number_duplicate:        (info: { label: string }) => `Card ${info.label} is used more than once.`,
-      needs_conversion:        () => 'Choose what this card becomes.',
-      format_missing:          () => 'Choose a format.',
-      format_unavailable:      () => "Volunteer scenes can't be played in Card Draw yet. Replace this card with a question to save the deck.",
-      prompt_missing:          () => 'Add the question.',
+      format_missing:          () => 'Choose what this card is: Trivia, Dare, Predict or Story.',
+      prompt_missing:          () => 'Add the wording of this card.',
       text_too_long:           (info: { maxPrompt: number; maxText: number }) =>
-                                 `Shorten the text. A question can have up to ${info.maxPrompt} characters, and an answer or a choice up to ${info.maxText}.`,
+                                 `Shorten the text. A card can have up to ${info.maxPrompt} characters, and an answer or a choice up to ${info.maxText}.`,
       choices_too_few:         (info: { minChoices: number }) => `Add at least ${info.minChoices} choices.`,
       choices_too_many:        (info: { maxChoices: number }) => `Keep it to ${info.maxChoices} or fewer.`,
       choices_blank:           () => 'Fill in or remove the empty one.',
       choices_duplicate:       () => 'Each one must be different.',
-      correct_choice_missing:  () => 'Mark the correct choice.',
+      correct_choice_missing:  () => 'Mark the correct choice. The accepted answer has to be one of the choices.',
       accepted_answer_missing: () => 'Type the accepted answer.',
       aliases_too_many:        (info: { maxAliases: number }) => `Use up to ${info.maxAliases} other spellings.`,
-      items_too_few:           (info: { minItems: number }) => `Add at least ${info.minItems} items.`,
-      items_separator:         () => "Items can't contain the | character.",
-      order_unconfirmed:       () => 'Put the items in the correct order, then tick the box to confirm it.',
-      scene_missing:           () => 'Describe what the volunteer does.',
     },
     // ── Actions ──
     /** Goes back to step 1. */
@@ -822,8 +838,8 @@ export const COPY = {
     saveBlocked:     'Fix the cards marked above to save the deck.',
     /** Confirm dialog before saving. */
     confirmTitle:    (n: number) => `Save these ${n} card${n === 1 ? '' : 's'}?`,
-    confirmBody:     (first: string, last: string) =>
-                       `This adds cards ${first} to ${last} to this game and turns on Card Draw. A deck can only be imported once into a game. You can still edit each question afterwards.`,
+    confirmBody:     (labels: string) =>
+                       `This adds cards ${labels} to this game, each with its own number, and turns on Card Draw. A deck can only be imported once into a game. You can still edit each question afterwards.`,
     confirmCancel:   'Keep checking',
     confirmSave:     'Save cards',
     /** Save button while the request is in flight. */
@@ -834,7 +850,7 @@ export const COPY = {
     saveFailed:      "Couldn't save the cards. Nothing was saved. Please try again.",
     /** Confirm dialog before leaving a preview. */
     discardTitle:    'Discard this import?',
-    discardBody:     'The answers you entered here will be lost. Nothing has been saved.',
+    discardBody:     'The changes you made here will be lost. Nothing has been saved.',
     discardCancel:   'Keep editing',
     discardAgree:    'Discard',
     /** Server refusals. */
@@ -911,6 +927,17 @@ export const COPY = {
     predictSubmitBtn: 'Lock in both',
     /** Label above the featured player's second choice once it is sent. */
     yourPrediction:   'Your prediction',
+    // ── Dare and story cards ──
+    /** Under the card's text while it is being performed: nothing to do on the phone. */
+    performHints: {
+      dare:  'The player who drew this card does the dare. Nothing to answer on your phone.',
+      story: 'The player who drew this card tells the story. Nothing to answer on your phone.',
+    },
+    performWaitingTitle: 'Watch the table',
+    performWaitingBody:  'The host scores it from 1 to 5 when it is done.',
+    /** Once the host has awarded the card: who performed it. */
+    performedBy:     (name: string) => `${name} drew this card.`,
+    performedByYou:  'You drew this card.',
   },
 
   /**
@@ -1012,6 +1039,39 @@ export const COPY = {
     predictionNoGuesses: 'Nobody else guessed.',
     /** The Answer column on the featured player's line. */
     predictionFeaturedAnswer: (answer: string, predicted: string) => `Chose ${answer} · predicted ${predicted}`,
+    // ── Dare and story cards ──
+    /** Under the card's text: who performs it. */
+    performAbout: {
+      dare:  'The player who drew this card does the dare.',
+      story: 'The player who drew this card tells the story.',
+    },
+    performPickTitle: 'Who drew this card?',
+    performPickHint:  'Choose the player, then score the performance.',
+    /** Accessible name of one player's button in that list. */
+    performPickLabel: (name: string) => `${name} drew this card`,
+    /** Heading above the five score buttons. `name` is the chosen player. */
+    scoreTitle:      (name: string) => `Score ${name}`,
+    /** Above the score buttons before a player is chosen. */
+    scoreNeedsPlayer: 'Choose who drew this card first.',
+    /** Accessible name of one score button, e.g. "4 points, Highly entertaining". */
+    scoreBtnLabel:   (points: number, label: string) => `${points} ${points === 1 ? 'point' : 'points'}, ${label}`,
+    /** The separate button for a player who passes on the card. */
+    passBtn:         'Pass',
+    passBtnNote:     '0 points',
+    /** The confirmation shown before an award is saved. */
+    confirmTitle:    'Save this score?',
+    confirmSaveBtn:  'Save score',
+    confirmChangeBtn: 'Change',
+    /** Save button while the request is in flight. */
+    confirmSaving:   'Saving…',
+    /** The award could not be saved, and the server gave no reason. */
+    awardFailed:     "Couldn't save the score. Nothing was saved. Please try again.",
+    /** Heading of the award shown on the board once it is saved. */
+    awardedTitle:    (name: string) => `${name} scored`,
+    /** On the results board, in the answer column of the player who performed the card. */
+    performedTag:    'Drew this card',
+    /** On the results board, in the answer column of everyone else. */
+    notPerformedMark: '—',
   },
 
   /**
@@ -1436,6 +1496,15 @@ export const COPY = {
     correctAnswer: 'Correct answer',
     /** Shown in place of an answer detail when the player skipped a question. */
     unanswered:    "You didn't answer this question.",
+    /** Shown in its place for a Card Draw card nobody was scored on: one that was voided, or never drawn. */
+    cardNotScored: "This card wasn't scored.",
+    /** Shown in its place for a dare or story card this player did not draw. */
+    cardPerformedByOther: 'Only the player who drew this card could score on it.',
+    /** Shown for a dare or story card this player drew and passed on. */
+    cardPerformedNoPoint: 'You drew this card. Pass: 0 points.',
+    /** Shown for a dare or story card this player drew: what the host gave. `label` is what that score stands for. */
+    cardPerformedPoints: (points: number, label: string) =>
+      `You drew this card. The host gave you ${points} ${points === 1 ? 'point' : 'points'}: ${label}.`,
     /** Status label shown in the per-question breakdown when the player skipped a question (blank answer recorded). */
     skipped:       'Skipped',
     /**
@@ -2019,6 +2088,11 @@ export const COPY = {
         minError: 'Add at least 2 choices',
         uniqueError: 'Choices must be different',
       },
+      /** Dare and story questions (Card Draw): the text is the whole card. */
+      performance: {
+        dare:  'There is no answer to give. The player who draws this card does the dare, and during the game you choose who that was and give from 1 to 5 points, or Pass for 0.',
+        story: 'There is no answer to give. The player who draws this card tells the story, and during the game you choose who that was and give from 1 to 5 points, or Pass for 0.',
+      },
       multiSelect: {
         choicesLabel: 'Choices',
         choiceLabel: 'Choice',
@@ -2142,6 +2216,8 @@ export const COPY = {
     image_hotspot:     'Image Hotspot',
     matching:          'Matching',
     prediction:        'Prediction',
+    dare:              'Dare',
+    story:             'Story',
   },
 
   /**

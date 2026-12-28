@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import request from "supertest";
 import pg from "pg";
 import { buildJoinUrl } from "../../../../lib/card-draw-setup/src/index.ts";
-import { LOCAL_DECK, LOCAL_DECK_TOPIC } from "../../scripts/cardDrawLocalDeck.ts";
+import { LOCAL_DECK, LOCAL_DECK_TOPIC, LOCAL_TRIVIA_CARDS } from "../../scripts/cardDrawLocalDeck.ts";
 import { assertLocalDatabase, seedCardDrawLocal } from "../../scripts/seedCardDrawLocal.ts";
 
 process.env.SESSION_SECRET = "test-secret-for-unit-tests-32chars!!";
@@ -57,14 +57,21 @@ type Player = { userId: number; name: string; cookie: string[] };
 type Game = { id: number; code: string; questionIds: number[] };
 type QuestionSeed = { type: string; text: string; correct: string; options: Record<string, unknown> | null };
 
-const [LIGHTHOUSE, BAKER, FESTIVALS] = LOCAL_DECK.map((card): QuestionSeed => ({
+const [LIGHTHOUSE, BAKER, FESTIVALS] = LOCAL_TRIVIA_CARDS.map((card): QuestionSeed => ({
   type: card.questionType,
   text: card.questionText,
   correct: card.correctAnswer,
   options: card.options,
 })) as [QuestionSeed, QuestionSeed, QuestionSeed];
 const TRUE_FALSE: QuestionSeed = { type: "true_false", text: "Fictional true or false?", correct: "true", options: null };
-const BAKER_ALIAS = (LOCAL_DECK[1]!.options.alternateAnswers as string[])[0]!;
+const BAKER_ALIAS = (LOCAL_TRIVIA_CARDS[1]!.options.alternateAnswers as string[])[0]!;
+/** An ordering question: fine in a regular quiz, and no longer a Card Draw card. */
+const ORDERING: QuestionSeed = {
+  type: "ordering",
+  text: "Put these fictional festivals in calendar order.",
+  correct: "Frostlight Fair|Thaw Parade|Lantern Regatta",
+  options: { items: ["Frostlight Fair", "Thaw Parade", "Lantern Regatta"] },
+};
 
 function adminToken(adminAccountId: number): string {
   const encoded = Buffer.from(JSON.stringify({
@@ -329,7 +336,7 @@ describe("Card Draw setup — numbering the cards", () => {
       questions: [
         { questionId: lighthouseId, questionText: LIGHTHOUSE.text, questionType: "multiple_choice", playable: true },
         { questionId: bakerId, questionText: BAKER.text, questionType: "write_in", playable: true },
-        { questionId: festivalsId, questionText: FESTIVALS.text, questionType: "ordering", playable: true },
+        { questionId: festivalsId, questionText: FESTIVALS.text, questionType: "multiple_choice", playable: true },
         { questionId: trueFalseId, questionText: TRUE_FALSE.text, questionType: "true_false", playable: false },
       ],
     });
@@ -411,6 +418,22 @@ describe("Card Draw setup — numbering the cards", () => {
     assert.equal(foreign.body.code, "card_question_not_found");
     assert.deepEqual(foreign.body.questionIds, elsewhere.questionIds);
     assert.deepEqual(await cardRows(game.id), saved);
+  });
+
+  it("lists an ordering question as not playable, and will not put it on a card", async () => {
+    const spare = await seedDraft(host.id, [LIGHTHOUSE, BAKER, ORDERING]);
+    const [first, , orderingId] = spare.questionIds;
+    const opted = await putDeck(host, spare, true, []);
+    assert.equal(opted.status, 200, JSON.stringify(opted.body));
+    assert.deepEqual(
+      opted.body.questions.map((question: { questionType: string; playable: boolean }) => [question.questionType, question.playable]),
+      [["multiple_choice", true], ["write_in", true], ["ordering", false]],
+    );
+    const refused = await putDeck(host, spare, true, [[2, first!], [15, orderingId!]]);
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(refused.body.code, "card_type_not_supported");
+    assert.deepEqual(refused.body.cardNumbers, [15]);
+    assert.deepEqual(await cardRows(spare.id), []);
   });
 
   it("keeps a card's row when only other cards change, and can swap two numbers", async () => {
@@ -806,13 +829,21 @@ describe("Card Draw setup — the local test deck", () => {
     assert.throws(() => assertLocalDatabase("not an address", {}), /DATABASE_URL/);
   });
 
-  it("is cards 02, 07 and 15: multiple choice, a fill-in with an alias, and ordering", () => {
+  it("has every kind of card: trivia as multiple choice and as a fill-in with an alias, predict, dare and story", () => {
     assert.deepEqual(LOCAL_DECK.map((card) => [card.cardNumber, card.questionType]), [
       [2, "multiple_choice"],
+      [4, "prediction"],
       [7, "write_in"],
-      [15, "ordering"],
+      [9, "dare"],
+      [12, "story"],
+      [15, "multiple_choice"],
     ]);
-    assert.equal((LOCAL_DECK[1]!.options.alternateAnswers as string[]).length, 1);
+    assert.equal((LOCAL_TRIVIA_CARDS[1]!.options.alternateAnswers as string[]).length, 1);
+    // A dare or a story is its text alone: no choices and no answer key.
+    for (const card of LOCAL_DECK.filter((entry) => entry.questionType === "dare" || entry.questionType === "story")) {
+      assert.equal(card.options, null);
+      assert.equal(card.correctAnswer, "");
+    }
   });
 
   it("adds a draft Card Draw game that the editor and lobby accept as it is", async () => {
@@ -837,7 +868,7 @@ describe("Card Draw setup — the local test deck", () => {
     assert.equal(deck.status, 200, JSON.stringify(deck.body));
     assert.equal(deck.body.enabled, true);
     assert.equal(deck.body.editable, true);
-    assert.deepEqual(deck.body.cards.map((card: { cardNumber: number }) => card.cardNumber), [2, 7, 15]);
+    assert.deepEqual(deck.body.cards.map((card: { cardNumber: number }) => card.cardNumber), [2, 4, 7, 9, 12, 15]);
     assert.equal(deck.body.questions.every((question: { playable: boolean }) => question.playable), true);
     // Saving it back unchanged is accepted.
     assert.equal((await asHost(seedHostAccount).put(deckPath({ id: seeded.gameId }), { enabled: true, cards: deck.body.cards })).status, 200);
@@ -845,7 +876,7 @@ describe("Card Draw setup — the local test deck", () => {
     const lobby = await getLobby(seedHostAccount, { id: seeded.gameId });
     assert.equal(lobby.body.topic, LOCAL_DECK_TOPIC);
     assert.equal(lobby.body.deckReady, true);
-    assert.deepEqual(lobby.body.cardNumbers, [2, 7, 15]);
+    assert.deepEqual(lobby.body.cardNumbers, [2, 4, 7, 9, 12, 15]);
 
     // A second run uses the same account and adds another game.
     const again = await seedCardDrawLocal(pool, { hostEmail: email.toUpperCase() });

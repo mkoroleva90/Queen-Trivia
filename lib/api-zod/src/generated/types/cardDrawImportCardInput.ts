@@ -8,17 +8,13 @@
 import type { CardDrawImportCardInputFormat } from './cardDrawImportCardInputFormat';
 
 /**
- * One card of an imported deck, as the host confirmed it. Every answer key in it was given by the host. correctChoice is the position of the right choice of a multiple-choice card, acceptedAnswer and aliases are the accepted texts of a fill-in card, and orderConfirmed says the choices of an ordering card are listed in the correct order.
+ * One card of an imported deck, as the host confirmed it. A trivia card is multiple choice when it has choices and a short fill-in when it has none; either way acceptedAnswer is its answer, read from the file or given by the host, and aliases are other accepted spellings of a fill-in. A predict card has choices and no answer. A dare or story card has only its prompt.
  */
 export interface CardDrawImportCardInput {
   cardNumber: number;
   format: CardDrawImportCardInputFormat;
   prompt: string;
   choices: string[];
-  /** @nullable */
-  correctChoice: number | null;
   acceptedAnswer: string;
   aliases: string[];
-  orderConfirmed: boolean;
-  scene: string;
 }

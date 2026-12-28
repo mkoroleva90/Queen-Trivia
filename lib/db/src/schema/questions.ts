@@ -33,6 +33,10 @@ export const questionsTable = pgTable("questions", {
       "short_response",
       // Card Draw only: selectable choices and no stored correct answer.
       "prediction",
+      // Card Draw only: the player who drew the card performs it, and the
+      // host awards the point. No choices and no stored correct answer.
+      "dare",
+      "story",
   ],
  }).notNull(),
  correctAnswer: text("correct_answer").notNull(),

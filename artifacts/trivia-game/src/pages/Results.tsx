@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { ReportDialog } from "@/components/ReportDialog";
 import { COPY, buildShareText } from "@workspace/copy";
+import { isCardDrawPerformanceType } from "@workspace/card-draw-setup";
 import { formatCorrectAnswer } from "@/components/admin/QuestionBreakdown";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -43,7 +44,7 @@ type GameResultParticipant = {
 };
 
 type GameResults = {
-  game: { id: number; topic: string; difficulty: string; questionCount: number; status: string };
+  game: { id: number; topic: string; difficulty: string; questionCount: number; status: string; playMode?: string };
   participants: GameResultParticipant[];
   totalQuestions: number;
 };
@@ -396,6 +397,8 @@ export default function Results() {
                               : "wrong";
                         const missed = status === "wrong" || status === "partial" || status === "unanswered" || status === "skipped";
                         const correctAnswer = myAns?.correctAnswer ?? q.correctAnswer;
+                        // A dare or story card: one player drew it and the host gave them 0 to 5 points.
+                        const performance = isCardDrawPerformanceType(q.questionType);
                         // Card accent: green = right, pink = wrong (incl. partial credit), grey = no answer.
                         const edgeColor =
                           status === "correct" ? "#35d07f"
@@ -437,15 +440,27 @@ export default function Results() {
                             </p>
                             <p className="text-[11px] text-muted-foreground mt-1">
                               {QUESTION_TYPE_LABELS[q.questionType] ?? q.questionType} · {COPY.gameplay.ptsLine(q.points)}
-                              {stat?.percentCorrect != null && (
+                              {stat?.percentCorrect != null && !performance && (
                                 <>{COPY.results.gotItRightSuffix(stat.percentCorrect)}</>
                               )}
                             </p>
 
+                            {/* ── A dare or story card this player drew: what the host gave ── */}
+                            {myAns && performance && (
+                              <p className="mt-3 text-[11px] text-muted-foreground italic" data-testid="results-performed-points">
+                                {myAns.pointsEarned > 0
+                                  ? COPY.results.cardPerformedPoints(
+                                      myAns.pointsEarned,
+                                      COPY.cardDraw.performanceScoreLabels[myAns.pointsEarned] ?? "",
+                                    )
+                                  : COPY.results.cardPerformedNoPoint}
+                              </p>
+                            )}
+
                             {/* ── Answer detail — only for missed / unanswered ── */}
                             {missed && (
                               <div className="mt-3 space-y-1.5">
-                                {myAns && status !== "skipped" && (
+                                {myAns && status !== "skipped" && !performance && (
                                   <div className="flex items-baseline gap-2 flex-wrap">
                                     <span className="text-[10px] font-bold uppercase tracking-widest text-red-400/70 shrink-0">
                                       {COPY.results.yourAnswer}
@@ -467,7 +482,10 @@ export default function Results() {
                                 )}
                                 {status === "unanswered" && (
                                   <p className="text-[11px] text-muted-foreground italic">
-                                    {COPY.results.unanswered}
+                                    {results?.game.playMode !== "card_draw" ? COPY.results.unanswered
+                                      // A dare or story card this player did not draw.
+                                      : performance ? COPY.results.cardPerformedByOther
+                                        : COPY.results.cardNotScored}
                                   </p>
                                 )}
                                 {status === "skipped" && (

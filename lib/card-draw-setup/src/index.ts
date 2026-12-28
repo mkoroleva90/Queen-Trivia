@@ -187,3 +187,30 @@ export function isDeckChanged(cards: DeckCard[], saved: DeckCard[]): boolean {
   const have = new Set(saved.map(key));
   return cards.some((card) => !have.has(key(card)));
 }
+
+// ── Question types ───────────────────────────────────────────────────────────
+
+/**
+ * The question types a Card Draw card can be, as they are stored: trivia is
+ * multiple choice or a write-in, and then predict, dare and story.
+ */
+export const CARD_DRAW_CARD_TYPES: readonly string[] = ["multiple_choice", "write_in", "prediction", "dare", "story"];
+
+/** The types only a Card Draw game can play. */
+export const CARD_DRAW_ONLY_TYPES: readonly string[] = ["prediction", "dare", "story"];
+
+/** Whether a type is a dare or a story: performed at the table and awarded by the host, with no answer. */
+export function isCardDrawPerformanceType(type: string): type is "dare" | "story" {
+  return type === "dare" || type === "story";
+}
+
+/**
+ * The types a question editor offers, in the order given. A Card Draw game
+ * offers only the types a card can be; any other game offers everything
+ * except the Card Draw-only types. The type a question already has is always
+ * kept on show.
+ */
+export function questionTypesOffered<T extends string>(all: readonly T[], cardDraw: boolean, current: T): T[] {
+  return all.filter((type) => type === current
+    || (cardDraw ? CARD_DRAW_CARD_TYPES.includes(type) : !CARD_DRAW_ONLY_TYPES.includes(type)));
+}

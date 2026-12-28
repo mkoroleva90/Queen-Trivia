@@ -117,6 +117,9 @@ export const cardDrawRoundsTable = pgTable(
     featuredUserId: integer("featured_user_id"),
     // Set at Reveal when the featured player gave no answer: nobody scores.
     voidedAt: timestamp("voided_at", { withTimezone: true }),
+    // Dare and story cards only. The player who performed the card, chosen
+    // by the host when they award it.
+    performerUserId: integer("performer_user_id"),
   },
   (t) => [
     foreignKey({
@@ -127,6 +130,11 @@ export const cardDrawRoundsTable = pgTable(
     foreignKey({
       name: "card_draw_rounds_featured_user_fk",
       columns: [t.featuredUserId],
+      foreignColumns: [usersTable.id],
+    }).onDelete("set null"),
+    foreignKey({
+      name: "card_draw_rounds_performer_user_fk",
+      columns: [t.performerUserId],
       foreignColumns: [usersTable.id],
     }).onDelete("set null"),
     unique().on(t.gameId, t.cardId),

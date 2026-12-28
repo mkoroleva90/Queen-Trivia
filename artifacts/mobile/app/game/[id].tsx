@@ -1029,8 +1029,6 @@ export default function GamePlayScreen() {
       // A prediction card's guess is one of its choices, picked the same way.
       case 'prediction':
         return <MultipleChoiceQ key={round.roundId} question={q} onSubmit={onAnswer} disabled={disabled} lockedAnswer={null} feedback={null} />;
-      case 'ordering':
-        return <OrderingQ key={round.roundId} question={q} onSubmit={onAnswer} disabled={disabled} lockedAnswer={null} />;
       case 'write_in':
         return <WriteInQ key={round.roundId} onSubmit={onAnswer} disabled={disabled} lockedAnswer={null} />;
       default:

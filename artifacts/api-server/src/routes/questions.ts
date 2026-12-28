@@ -25,7 +25,12 @@ import {
   logFlaggedContent,
 } from "../lib/contentFilter.ts";
 import { COPY } from "@workspace/copy";
-import { CARD_DRAW_PREDICTION_TYPE, isPlayableCardDrawQuestion } from "../lib/cardDraw.ts";
+import {
+  CARD_DRAW_PERFORMANCE_MAX_POINTS,
+  CARD_DRAW_PREDICTION_TYPE,
+  isCardDrawPerformanceType,
+  isPlayableCardDrawQuestion,
+} from "../lib/cardDraw.ts";
 
 
 const router: IRouter = Router();
@@ -41,6 +46,17 @@ function validatePredictionQuestion(playMode: string, options: unknown): string 
         return COPY.cardDraw.predictionNeedsChoices;
     }
     return null;
+}
+
+
+/**
+ * A dare or story question is performed by the player who drew the card and
+ * awarded by the host: it has no choices and no correct answer, and can only
+ * be played as a Card Draw card. Returns why it cannot be saved, or null when
+ * it can.
+ */
+function validatePerformanceQuestion(playMode: string): string | null {
+    return playMode !== "card_draw" ? COPY.cardDraw.performanceNeedsCardDraw : null;
 }
 
 
@@ -432,8 +448,11 @@ if (!game) {
 if (!await assertGameOwnership(req, res, params.data.gameId)) return;
 
  const isPrediction = parsed.data.questionType === CARD_DRAW_PREDICTION_TYPE;
+ const isPerformance = isCardDrawPerformanceType(parsed.data.questionType);
  const answerError = isPrediction
      ? validatePredictionQuestion(game.playMode, parsed.data.options)
+     : isPerformance
+     ? validatePerformanceQuestion(game.playMode)
      // Every other type is graded against its correct answer.
      : parsed.data.correctAnswer.length < 1 ? COPY.cardDraw.correctAnswerRequired : null;
  if (answerError) {
@@ -472,11 +491,13 @@ const [question] = await db
      gameId: game.id,
      questionText: parsed.data.questionText,
      questionType: parsed.data.questionType,
-     // A prediction question never stores an answer, whatever was sent.
-     correctAnswer: isPrediction ? "" : parsed.data.correctAnswer,
-     options: parsed.data.options ?? null,
+     // A prediction, dare or story question never stores an answer, whatever was sent.
+     correctAnswer: isPrediction || isPerformance ? "" : parsed.data.correctAnswer,
+     // A dare or story question has nothing to choose from either.
+     options: isPerformance ? null : parsed.data.options ?? null,
      imageUrl: parsed.data.imageUrl ?? null,
-     points: parsed.data.points,
+     // A dare or a story is always worth up to five points: the host gives 0 to 5.
+     points: isPerformance ? CARD_DRAW_PERFORMANCE_MAX_POINTS : parsed.data.points,
      orderIndex: parsed.data.orderIndex,
     })
     .returning();
@@ -526,24 +547,27 @@ router.patch("/questions/:questionId", requireAdmin, async (req, res): Promise<v
 
   const nextType = parsed.data.questionType ?? existing.questionType;
   const isPrediction = nextType === CARD_DRAW_PREDICTION_TYPE;
+  const isPerformance = isCardDrawPerformanceType(nextType);
   let answerError: string | null = null;
-  if (isPrediction) {
+  if (isPrediction || isPerformance) {
       const [game] = await db
           .select({ playMode: gamesTable.playMode })
           .from(gamesTable)
           .where(eq(gamesTable.id, existing.gameId))
           .limit(1);
-      answerError = validatePredictionQuestion(
-          game?.playMode ?? "self_paced",
-          parsed.data.options !== undefined ? parsed.data.options : existing.options,
-      );
+      answerError = isPerformance
+          ? validatePerformanceQuestion(game?.playMode ?? "self_paced")
+          : validatePredictionQuestion(
+              game?.playMode ?? "self_paced",
+              parsed.data.options !== undefined ? parsed.data.options : existing.options,
+          );
   } else if (
       // Every other type is graded against its correct answer: an empty one
       // is never accepted, and a prediction question turned into another type
       // has to be given one.
       parsed.data.correctAnswer !== undefined
           ? parsed.data.correctAnswer.length < 1
-          : existing.questionType === CARD_DRAW_PREDICTION_TYPE
+          : existing.questionType === CARD_DRAW_PREDICTION_TYPE || isCardDrawPerformanceType(existing.questionType)
   ) {
       answerError = COPY.cardDraw.correctAnswerRequired;
   }
@@ -578,8 +602,10 @@ router.patch("/questions/:questionId", requireAdmin, async (req, res): Promise<v
 
  const [question] = await db
      .update(questionsTable)
-     // A prediction question never stores an answer, whatever was sent.
-     .set(isPrediction ? { ...parsed.data, correctAnswer: "" } : parsed.data)
+     // A prediction, dare or story question never stores an answer, whatever was sent.
+     .set(isPerformance
+         ? { ...parsed.data, correctAnswer: "", options: null, points: CARD_DRAW_PERFORMANCE_MAX_POINTS }
+         : isPrediction ? { ...parsed.data, correctAnswer: "" } : parsed.data)
      .where(eq(questionsTable.id, params.data.questionId))
      .returning();
 

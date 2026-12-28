@@ -5,6 +5,7 @@
  * artifacts/trivia-game/src/lib/cardDrawHostApi.ts — keep the two in step.
  */
 import { customFetch, type CardDrawHostView } from '@workspace/api-client-react';
+import type { CardDrawPerformancePoints } from '@workspace/card-draw-sync';
 import * as storage from '@/lib/storage';
 import { ADMIN_TOKEN_KEY } from '@/context/AdminAuthContext';
 
@@ -41,6 +42,20 @@ export function lockCardDrawRound(
 /** Score the locked card and show every answer. Safe to send twice. */
 export function revealCardDrawRound(gameId: number, roundId: number): Promise<CardDrawHostView> {
   return post<CardDrawHostView>(`/api/games/${gameId}/card-draw/rounds/${roundId}/reveal`);
+}
+
+/**
+ * Say who performed the dare or story card in play and give them 1 to 5
+ * points, or 0 for a pass. This scores and reveals the card in one step.
+ * Safe to send twice: the first award stands.
+ */
+export function awardCardDrawRound(
+  gameId: number,
+  roundId: number,
+  userId: number,
+  points: CardDrawPerformancePoints,
+): Promise<CardDrawHostView> {
+  return post<CardDrawHostView>(`/api/games/${gameId}/card-draw/rounds/${roundId}/award`, { userId, points });
 }
 
 /** Put the revealed card away and go back to the numbers. */

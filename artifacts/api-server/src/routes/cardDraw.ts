@@ -6,6 +6,7 @@
  *   POST /games/:gameId/card-draw/rounds/:roundId/submissions  player answers or passes
  *   POST /games/:gameId/card-draw/rounds/:roundId/lock         host locks answers
  *   POST /games/:gameId/card-draw/rounds/:roundId/reveal       host reveals and scores
+ *   POST /games/:gameId/card-draw/rounds/:roundId/award        host awards a dare or story card
  *   POST /games/:gameId/card-draw/rounds/:roundId/draw-next    host goes back to the numbers
  *   POST /games/:gameId/card-draw/finish                       host ends the game
  *   GET  /games/:gameId/card-draw/host                         the shared host screen
@@ -34,6 +35,11 @@
  * and no count of guesses, leaves the server before Reveal. A card whose
  * featured player gave no answer can only be locked to be voided, and then
  * nobody scores.
+ *
+ * A dare or story card is performed at the table by the player who drew it.
+ * Nobody answers it on a phone and it is never locked: the host says who
+ * performed it and gives one point or none, which scores and reveals the card
+ * in one step. A repeated award finds the work done and changes nothing.
  *
  * Every write takes the same two row locks in the same order — the game row,
  * then the game's Card Draw state row (exclusive) — so the steps of a round
@@ -72,6 +78,7 @@ import {
   CardDrawOpenRoundBody,
   CardDrawSubmitBody,
   CardDrawLockBody,
+  CardDrawAwardBody,
   CardDrawFinishBody,
   CardDrawFinishResultSchema,
   CardDrawHostViewSchema,
@@ -98,6 +105,7 @@ import {
   cardDrawPredictionChoices,
   checkCardDrawAnswer,
   isCardDrawAnswerCorrect,
+  isCardDrawPerformance,
   isCardDrawPrediction,
   isPlayableCardDrawQuestion,
   rankCardDrawStandings,
@@ -156,6 +164,10 @@ const REFUSED = {
   featuredPlayerRequired: refuse(409, "featured_player_required", COPY.cardDraw.featuredPlayerRequired),
   featuredAnswerMissing: refuse(409, "featured_answer_missing", COPY.cardDraw.featuredAnswerMissing),
   predictionNeedsBoth: refuse(400, "invalid_answer", COPY.cardDraw.predictionNeedsBoth),
+  performanceNoAnswers: refuse(409, "no_answers_on_card", COPY.cardDraw.performanceNoAnswers),
+  performanceAwardRequired: refuse(409, "award_required", COPY.cardDraw.performanceAwardRequired),
+  performanceNotThisCard: refuse(409, "not_a_performance_card", COPY.cardDraw.performanceNotThisCard),
+  performerNotFound: refuse(404, "performer_not_found", COPY.cardDraw.performerNotFound),
 } as const;
 
 function sendRefusal(res: Response, refusal: Refusal): void {
@@ -314,6 +326,31 @@ async function featuredAnswerIsIn(tx: Tx, round: LoadedRound["round"]): Promise<
   return own !== undefined && own.submittedAnswer !== CARD_DRAW_PASS;
 }
 
+// ── Dare and story cards ─────────────────────────────────────────────────────
+
+/** The name of the player who performed a dare or story card, once the host has said. */
+async function performerNameOf(tx: Tx, round: LoadedRound["round"]): Promise<string | null> {
+  if (round.performerUserId === null) return null;
+  const [user] = await tx
+    .select({ name: usersTable.name })
+    .from(usersTable)
+    .where(eq(usersTable.id, round.performerUserId));
+  return user?.name ?? null;
+}
+
+/** What the host gave that player for the card, from 0 to 5. Null until it is awarded. */
+async function performerPointsOf(tx: Tx, round: LoadedRound["round"]): Promise<number | null> {
+  if (round.performerUserId === null) return null;
+  const [award] = await tx
+    .select({ points: cardDrawAwardsTable.points })
+    .from(cardDrawAwardsTable)
+    .where(and(
+      eq(cardDrawAwardsTable.roundId, round.id),
+      eq(cardDrawAwardsTable.userId, round.performerUserId),
+    ));
+  return award?.points ?? null;
+}
+
 // ── Views ────────────────────────────────────────────────────────────────────
 
 /**
@@ -463,6 +500,14 @@ async function buildHostView(tx: Tx, gameId: number): Promise<CardDrawHostView> 
           // Null until Reveal: nothing here says what anyone answered.
           results,
           prediction,
+          // A dare or story card: who performed it, once it is awarded.
+          performance: active.question && isCardDrawPerformance(active.question)
+            ? {
+                performerUserId: active.round.performerUserId,
+                performerName: await performerNameOf(tx, active.round),
+                points: await performerPointsOf(tx, active.round),
+              }
+            : null,
         }
       : null,
     standings: rankCardDrawStandings(participants),
@@ -540,6 +585,15 @@ async function buildPlayerView(tx: Tx, gameId: number, userId: number): Promise<
             : active.round.lockedAt ? CARD_DRAW_PASS : null,
           predictedAnswer: own?.predictedAnswer ?? null,
           prediction,
+          // A dare or story card: who performed it and what the host gave
+          // them, once it is awarded. Every phone shows it.
+          performance: active.question && isCardDrawPerformance(active.question)
+            ? {
+                performerName: await performerNameOf(tx, active.round),
+                isPerformer: active.round.performerUserId === userId,
+                points: await performerPointsOf(tx, active.round),
+              }
+            : null,
           result: award ? { points: award.points, totalScore: award.totalScore } : null,
         }
       : null,
@@ -705,6 +759,8 @@ router.post(
       }
 
       if (state.phase !== "open") return REFUSED.answersLocked;
+      // A dare or story card is performed at the table: no answer, no pass.
+      if (active.question && isCardDrawPerformance(active.question)) return REFUSED.performanceNoAnswers;
 
       let submittedAnswer: string = CARD_DRAW_PASS;
       let predictedAnswer: string | null = null;
@@ -789,6 +845,8 @@ router.post(
         // A prediction card cannot be scored without the featured player's
         // own answer. The host either keeps waiting or says to void it.
         const active = await loadRound(tx, gameId, roundId);
+        // A dare or story card is never locked: the host awards it instead.
+        if (active?.question && isCardDrawPerformance(active.question)) return REFUSED.performanceAwardRequired;
         if (
           active?.question
           && isCardDrawPrediction(active.question)
@@ -842,7 +900,12 @@ router.post(
       const { state } = locked;
 
       if (state.activeRoundId !== roundId) return REFUSED.roundNotCurrent;
-      if (state.phase === "open") return REFUSED.roundNotLocked;
+      if (state.phase === "open") {
+        // A dare or a story is never locked: it waits for the host's award.
+        const open = await loadRound(tx, gameId, roundId);
+        if (open?.question && isCardDrawPerformance(open.question)) return REFUSED.performanceAwardRequired;
+        return REFUSED.roundNotLocked;
+      }
 
       // Only a locked card is scored. Once it is revealed the awards and
       // totals are in place, so a retry or a second tap skips straight to
@@ -852,6 +915,7 @@ router.post(
         const active = await loadRound(tx, gameId, roundId);
         if (!active) return REFUSED.roundNotCurrent;
         if (!active.question) return REFUSED.cardNotPlayable;
+        if (isCardDrawPerformance(active.question)) return REFUSED.performanceAwardRequired;
         const question = active.question;
 
         // Everyone in the game right now is scored. The shared lock on the
@@ -969,6 +1033,113 @@ router.post(
             : { revealedAt: sql`clock_timestamp()` })
           .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
         await saveState(tx, gameId, { phase: "revealed" });
+      }
+      return { kind: "ok" as const, changed, view: await buildHostView(tx, gameId) };
+    });
+
+    if (outcome.kind === "refused") {
+      sendRefusal(res, outcome);
+      return;
+    }
+    res.json(outcome.view);
+    if (outcome.changed) announceRoundChanged(gameId, outcome.view.revision);
+  },
+);
+
+// ── Host: award a dare or story card ─────────────────────────────────────────
+
+router.post(
+  "/games/:gameId/card-draw/rounds/:roundId/award",
+  requireAdmin,
+  async (req, res): Promise<void> => {
+    const params = CardDrawRoundParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    const body = CardDrawAwardBody.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: body.error.message });
+      return;
+    }
+    const { gameId, roundId } = params.data;
+    if (!await assertGameOwnership(req, res, gameId)) return;
+
+    const outcome = await db.transaction(async (tx) => {
+      const game = await lockGame(tx, gameId);
+      if (!game) return REFUSED.notEnabled;
+      const locked = await lockLiveState(tx, gameId, game);
+      if (locked.kind === "refused") return locked;
+      const { state } = locked;
+
+      if (state.activeRoundId !== roundId) return REFUSED.roundNotCurrent;
+      const active = await loadRound(tx, gameId, roundId);
+      if (!active) return REFUSED.roundNotCurrent;
+      if (!active.question || !isCardDrawPerformance(active.question)) return REFUSED.performanceNotThisCard;
+      const question = active.question;
+
+      // Only an open card is awarded. Once it is revealed the award and the
+      // total are in place, so a retry or a second tap — whatever it asks
+      // for — gets the same board and scores nothing again.
+      const changed = state.phase === "open";
+      if (changed) {
+        // The shared lock on the game row keeps players from joining or
+        // being removed meanwhile.
+        const players = await tx
+          .select({ userId: gameParticipantsTable.userId })
+          .from(gameParticipantsTable)
+          .where(eq(gameParticipantsTable.gameId, gameId));
+        const performerId = body.data.userId;
+        if (!players.some((player) => player.userId === performerId)) return REFUSED.performerNotFound;
+        // From 0 (a pass) to 5, as the host chose. The body is already checked.
+        const points = body.data.points;
+
+        // One line per player, so the board lists everyone: the performer
+        // with what the host gave, and everyone else with nothing — they were
+        // neither right nor wrong.
+        await tx.insert(cardDrawAwardsTable).values(players.map((player) => ({
+          gameId,
+          roundId,
+          userId: player.userId,
+          points: player.userId === performerId ? points : 0,
+          isCorrect: player.userId === performerId ? points > 0 : null,
+          awardedAt: sql`clock_timestamp()`,
+        })));
+
+        // The performer's outcome in the form final results, question stats,
+        // the player's review and the CSV already read. Nobody else has one:
+        // the card was never theirs to score on.
+        await tx.insert(answersTable).values({
+          userId: performerId,
+          gameId,
+          questionId: question.id,
+          userAnswer: COPY.cardDraw.performedAnswer,
+          isCorrect: points > 0,
+          pointsEarned: points,
+          answeredAt: sql`clock_timestamp()`,
+        });
+
+        if (points > 0) {
+          await tx
+            .update(gameParticipantsTable)
+            .set({ totalScore: sql`${gameParticipantsTable.totalScore} + ${points}` })
+            .where(and(
+              eq(gameParticipantsTable.gameId, gameId),
+              eq(gameParticipantsTable.userId, performerId),
+            ));
+        }
+
+        await tx
+          .update(cardDrawRoundsTable)
+          .set({
+            performerUserId: performerId,
+            lockedAt: sql`clock_timestamp()`,
+            revealedAt: sql`clock_timestamp()`,
+          })
+          .where(and(eq(cardDrawRoundsTable.id, roundId), eq(cardDrawRoundsTable.gameId, gameId)));
+        await saveState(tx, gameId, { phase: "revealed" });
+      } else if (state.phase !== "revealed") {
+        return REFUSED.roundNotCurrent;
       }
       return { kind: "ok" as const, changed, view: await buildHostView(tx, gameId) };
     });

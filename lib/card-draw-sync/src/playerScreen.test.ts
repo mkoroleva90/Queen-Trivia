@@ -129,23 +129,17 @@ describe("cardDrawPlayerScreen", () => {
 
 describe("describeCardDrawAnswer", () => {
   it("shows a pass, or nothing sent, as no answer", () => {
-    assert.deepEqual(describeCardDrawAnswer("", "multiple_choice"), { kind: "none" });
-    assert.deepEqual(describeCardDrawAnswer("  ", "write_in"), { kind: "none" });
-    assert.deepEqual(describeCardDrawAnswer(null, "ordering"), { kind: "none" });
+    assert.deepEqual(describeCardDrawAnswer(""), { kind: "none" });
+    assert.deepEqual(describeCardDrawAnswer("  "), { kind: "none" });
+    assert.deepEqual(describeCardDrawAnswer(null), { kind: "none" });
   });
 
   it("shows a choice or a typed answer as it was sent", () => {
-    assert.deepEqual(describeCardDrawAnswer("Quillhaven", "multiple_choice"), { kind: "text", text: "Quillhaven" });
-    assert.deepEqual(describeCardDrawAnswer("Dessie Plumtree", "write_in"), { kind: "text", text: "Dessie Plumtree" });
-    // A typed answer keeps any bar in it.
-    assert.deepEqual(describeCardDrawAnswer("Tom | Wren", "write_in"), { kind: "text", text: "Tom | Wren" });
-  });
-
-  it("shows an ordering answer as a list, first to last", () => {
-    assert.deepEqual(
-      describeCardDrawAnswer("Thaw Parade|Frostlight Fair| Harvest Hum |Lantern Regatta", "ordering"),
-      { kind: "list", items: ["Thaw Parade", "Frostlight Fair", "Harvest Hum", "Lantern Regatta"] },
-    );
+    assert.deepEqual(describeCardDrawAnswer("Quillhaven"), { kind: "text", text: "Quillhaven" });
+    assert.deepEqual(describeCardDrawAnswer("Dessie Plumtree"), { kind: "text", text: "Dessie Plumtree" });
+    // A typed answer keeps any bar in it: nothing is split into a list.
+    assert.deepEqual(describeCardDrawAnswer("Tom | Wren"), { kind: "text", text: "Tom | Wren" });
+    assert.deepEqual(describeCardDrawAnswer("Thaw Parade|Frostlight Fair"), { kind: "text", text: "Thaw Parade|Frostlight Fair" });
   });
 });
 

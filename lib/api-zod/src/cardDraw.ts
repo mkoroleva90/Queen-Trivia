@@ -44,7 +44,7 @@ const CardDrawQuestionOptionsSchema = zod
 /** What a question card shows. Never the correct answer, points or grading data. */
 export const CardDrawQuestionSchema = zod.object({
   questionText: zod.string(),
-  questionType: zod.enum(["multiple_choice", "write_in", "ordering", "prediction"]),
+  questionType: zod.enum(["multiple_choice", "write_in", "prediction", "dare", "story"]),
   options: CardDrawQuestionOptionsSchema,
   imageUrl: zod.string().nullable(),
 });
@@ -66,6 +66,17 @@ export const CardDrawPlayerPredictionSchema = zod.object({
   featuredName: zod.string().nullable(),
 });
 
+/**
+ * A dare or story card as one player sees it: who performed it, once the
+ * host has said, and whether that is this player.
+ */
+export const CardDrawPlayerPerformanceSchema = zod.object({
+  performerName: zod.string().nullable(),
+  isPerformer: zod.boolean(),
+  // What the host gave that player, from 0 to 5. Null until it is awarded.
+  points: zod.number().int().min(0).max(5).nullable(),
+});
+
 export const CardDrawPlayerRoundSchema = zod.object({
   roundId: zod.number(),
   roundNumber: zod.number(),
@@ -80,6 +91,8 @@ export const CardDrawPlayerRoundSchema = zod.object({
   predictedAnswer: zod.string().nullable(),
   // null unless the card is a prediction card.
   prediction: CardDrawPlayerPredictionSchema.nullable(),
+  // null unless the card is a dare or story card.
+  performance: CardDrawPlayerPerformanceSchema.nullable(),
   // null until the host reveals the card.
   result: CardDrawPlayerResultSchema.nullable(),
 });
@@ -157,6 +170,17 @@ export const CardDrawHostPredictionSchema = zod.object({
 });
 
 /**
+ * A dare or story card on the host screen: who performed it, once the host
+ * has awarded the card.
+ */
+export const CardDrawHostPerformanceSchema = zod.object({
+  performerUserId: zod.number().nullable(),
+  performerName: zod.string().nullable(),
+  // What the host gave that player, from 0 to 5. Null until it is awarded.
+  points: zod.number().int().min(0).max(5).nullable(),
+});
+
+/**
  * results stays null until the round is revealed. The answer key is never
  * here: it is shown only in final results.
  */
@@ -173,6 +197,8 @@ export const CardDrawHostRoundSchema = zod.object({
   results: zod.array(CardDrawHostResultSchema).nullable(),
   // null unless the card is a prediction card.
   prediction: CardDrawHostPredictionSchema.nullable(),
+  // null unless the card is a dare or story card.
+  performance: CardDrawHostPerformanceSchema.nullable(),
 });
 
 export const CardDrawHostViewSchema = zod.object({
@@ -250,6 +276,15 @@ export const CardDrawLockBody = zod.object({
 });
 
 /**
+ * POST /api/games/:gameId/card-draw/rounds/:roundId/award — the host says
+ * who performed a dare or story card and gives them 0 (a pass) to 5 points.
+ */
+export const CardDrawAwardBody = zod.object({
+  userId: zod.number().int().positive(),
+  points: zod.number().int().min(0).max(5),
+}).strict();
+
+/**
  * PUT /api/games/:gameId/card-draw/featured-player — the host picks, by
  * participant id, the joined player prediction cards are about. null clears
  * the choice.
@@ -325,14 +360,11 @@ export const CardDrawImportBody = zod.object({
   templateId: zod.string().min(1).max(64),
   cards: zod.array(zod.object({
     cardNumber: zod.number().int(),
-    format: zod.enum(["multiple_choice", "write_in", "ordering", "prediction", "volunteer_scene"]),
+    format: zod.enum(["trivia", "dare", "predict", "story"]),
     prompt: zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT),
     choices: zod.array(zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT)).max(CARD_DRAW_IMPORT_BODY_MAX_LIST),
-    correctChoice: zod.number().int().nullable(),
     acceptedAnswer: zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT),
     aliases: zod.array(zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT)).max(CARD_DRAW_IMPORT_BODY_MAX_LIST),
-    orderConfirmed: zod.boolean(),
-    scene: zod.string().max(CARD_DRAW_IMPORT_BODY_MAX_TEXT),
   }).strict()).min(1).max(CARD_DRAW_DECK_BODY_MAX_CARDS),
 }).strict();
 

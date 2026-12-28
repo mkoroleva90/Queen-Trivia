@@ -98,9 +98,15 @@ export async function seedCardDrawLocal(
     for (const [index, card] of LOCAL_DECK.entries()) {
       const question = (await client.query<{ id: number }>(
         `INSERT INTO questions (game_id, question_text, question_type, correct_answer, options, points, order_index)
-         VALUES ($1, $2, $3, $4, $5::jsonb, 1, $6)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
          RETURNING id`,
-        [game.id, card.questionText, card.questionType, card.correctAnswer, JSON.stringify(card.options), index],
+        [
+          game.id, card.questionText, card.questionType, card.correctAnswer,
+          card.options === null ? null : JSON.stringify(card.options),
+          // A dare or a story can earn up to five points; any other card, one.
+          card.questionType === "dare" || card.questionType === "story" ? 5 : 1,
+          index,
+        ],
       )).rows[0]!;
       await client.query(
         "INSERT INTO card_draw_cards (game_id, card_number, question_id) VALUES ($1, $2, $3)",

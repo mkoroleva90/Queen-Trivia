@@ -12,6 +12,7 @@ export type CardDrawQuestionQuestionType = typeof CardDrawQuestionQuestionType[k
 export const CardDrawQuestionQuestionType = {
   multiple_choice: 'multiple_choice',
   write_in: 'write_in',
-  ordering: 'ordering',
   prediction: 'prediction',
+  dare: 'dare',
+  story: 'story',
 } as const;

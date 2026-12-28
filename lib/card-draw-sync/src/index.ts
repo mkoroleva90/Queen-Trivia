@@ -420,6 +420,8 @@ export type CardDrawPlayerScreenSnapshot = {
     roundId: number;
     submittedAnswer: string | null;
     result: { points: number; totalScore: number } | null;
+    /** Set only for a dare or story card. */
+    performance?: { performerName: string | null; isPerformer: boolean } | null;
   } | null;
 };
 
@@ -434,6 +436,8 @@ export type CardDrawPlayerStage =
   | "submitted"
   /** The host locked answers. */
   | "locked"
+  /** A dare or story card is being performed at the table: nothing to answer. */
+  | "performing"
   /** The host revealed the card. */
   | "revealed"
   /** The game is over. */
@@ -471,6 +475,10 @@ export function cardDrawPlayerScreen(
     ?? (receipt && receipt.roundId === round.roundId ? receipt.submittedAnswer : null);
 
   if (snapshot.phase === "revealed") return { stage: "revealed", answer, result: round.result };
+  // A dare or story card is never answered or locked: it waits for the host's award.
+  if (round.performance && (snapshot.phase === "open" || snapshot.phase === "locked")) {
+    return { stage: "performing", answer: null, result: null };
+  }
   if (snapshot.phase === "locked") return { stage: "locked", answer, result: null };
   if (snapshot.phase === "open") return { stage: answer === null ? "open" : "submitted", answer, result: null };
   // A phase this app does not know: show nothing that could be acted on.
@@ -481,20 +489,129 @@ export function cardDrawPlayerScreen(
 export type CardDrawAnswerShown =
   /** A pass, or nothing sent before the lock. */
   | { kind: "none" }
-  | { kind: "text"; text: string }
-  /** An ordering answer, first to last. */
-  | { kind: "list"; items: string[] };
+  | { kind: "text"; text: string };
 
-export function describeCardDrawAnswer(
-  answer: string | null,
-  questionType: string | undefined,
-): CardDrawAnswerShown {
+export function describeCardDrawAnswer(answer: string | null): CardDrawAnswerShown {
   if (answer === null || answer.trim() === "") return { kind: "none" };
-  if (questionType === "ordering") {
-    const items = answer.split("|").map((item) => item.trim()).filter((item) => item !== "");
-    if (items.length > 0) return { kind: "list", items };
-  }
   return { kind: "text", text: answer };
+}
+
+// ── Dare and story cards ─────────────────────────────────────────────────────
+//
+// The player who drew the card performs it at the table. Nobody answers on a
+// phone: the host says who performed it and gives one point or none.
+
+export type CardDrawPerformanceKind = "dare" | "story";
+
+/** Which kind of performed card a question type is, or null when it is neither. */
+export function cardDrawPerformanceKind(questionType: string | null | undefined): CardDrawPerformanceKind | null {
+  return questionType === "dare" || questionType === "story" ? questionType : null;
+}
+
+/**
+ * The scores the host can give the player who drew a dare or story card, in
+ * the order the buttons are shown. A pass is 0 points and has its own button.
+ */
+export const CARD_DRAW_PERFORMANCE_SCORES = [1, 2, 3, 4, 5] as const;
+export type CardDrawPerformanceScore = (typeof CARD_DRAW_PERFORMANCE_SCORES)[number];
+
+/** A pass on a dare or story card. */
+export const CARD_DRAW_PERFORMANCE_PASS = 0;
+
+/** What the host can give for a dare or story card: a pass, or a score. */
+export type CardDrawPerformancePoints = typeof CARD_DRAW_PERFORMANCE_PASS | CardDrawPerformanceScore;
+
+/**
+ * The colour each award is drawn in, on the host's score buttons and on every
+ * screen that shows the award: cool for a low score, warm for a high one, and
+ * grey for a pass. The same on web and mobile.
+ */
+export const CARD_DRAW_PERFORMANCE_SCORE_COLORS: Record<CardDrawPerformancePoints, string> = {
+  0: "#9aa6bc",
+  1: "#8b9cff",
+  2: "#19d2ed",
+  3: "#35d07f",
+  4: "#ffb020",
+  5: "#ff3d9a",
+};
+
+/** The colour an award is drawn in. Anything that is not an award is drawn as a pass. */
+export function cardDrawPerformanceScoreColor(points: number | null | undefined): string {
+  return isCardDrawPerformancePoints(points)
+    ? CARD_DRAW_PERFORMANCE_SCORE_COLORS[points]
+    : CARD_DRAW_PERFORMANCE_SCORE_COLORS[CARD_DRAW_PERFORMANCE_PASS];
+}
+
+/** Whether `points` is something the host can give for a dare or story card. */
+export function isCardDrawPerformancePoints(points: unknown): points is CardDrawPerformancePoints {
+  return points === CARD_DRAW_PERFORMANCE_PASS
+    || (CARD_DRAW_PERFORMANCE_SCORES as readonly unknown[]).includes(points);
+}
+
+/** The part of a player's snapshot a dare or story card is read from. */
+export type CardDrawPlayerPerformanceSnapshot = {
+  round: {
+    question?: { questionType: string } | null;
+    performance?: { performerName: string | null; isPerformer: boolean; points?: number | null } | null;
+  } | null;
+};
+
+export type CardDrawPlayerPerformance = {
+  kind: CardDrawPerformanceKind;
+  /** Who performed the card. Null until the host has said. */
+  performerName: string | null;
+  /** Whether that is this player. */
+  isPerformer: boolean;
+  /** What the host gave them, from 0 to 5. Null until the host has said. */
+  points: number | null;
+};
+
+/** The dare or story card in play as a phone shows it, or null when the card in play is neither. */
+export function cardDrawPlayerPerformance(
+  snapshot: CardDrawPlayerPerformanceSnapshot | null,
+): CardDrawPlayerPerformance | null {
+  const round = snapshot?.round;
+  const kind = cardDrawPerformanceKind(round?.question?.questionType);
+  if (!round?.performance || !kind) return null;
+  return {
+    kind,
+    performerName: round.performance.performerName,
+    isPerformer: round.performance.isPerformer,
+    points: round.performance.points ?? null,
+  };
+}
+
+/** The part of a host's snapshot a dare or story card is read from. */
+export type CardDrawHostPerformanceSnapshot = {
+  phase: string;
+  round: {
+    question?: { questionType: string } | null;
+    performance?: { performerUserId: number | null; performerName: string | null; points?: number | null } | null;
+  } | null;
+};
+
+export type CardDrawHostPerformance = {
+  kind: CardDrawPerformanceKind;
+  /** Who performed the card. Null until the host has awarded it. */
+  performerUserId: number | null;
+  performerName: string | null;
+  /** What the host gave them, from 0 to 5. Null until the host has awarded it. */
+  points: number | null;
+};
+
+/** The dare or story card in play as the host screen shows it, or null when the card in play is neither. */
+export function cardDrawHostPerformance(
+  snapshot: CardDrawHostPerformanceSnapshot | null,
+): CardDrawHostPerformance | null {
+  const round = snapshot?.round;
+  const kind = cardDrawPerformanceKind(round?.question?.questionType);
+  if (!snapshot || !round?.performance || !kind || snapshot.phase === "waiting_for_draw") return null;
+  return {
+    kind,
+    performerUserId: round.performance.performerUserId,
+    performerName: round.performance.performerName,
+    points: round.performance.points ?? null,
+  };
 }
 
 /** An answer or pass that did not reach the server. */
@@ -611,6 +728,8 @@ export type CardDrawHostScreenSnapshot = {
     cardNumber: number;
     submissions: Array<{ userId: number }>;
     results: Array<{ userId: number; userName: string; submittedAnswer: string | null; points: number }> | null;
+    /** Set only for a dare or story card. */
+    performance?: { performerUserId: number | null } | null;
   } | null;
   standings: Array<{ userId: number; userName: string; totalPoints: number; rank: number }>;
 };
@@ -624,6 +743,8 @@ export type CardDrawHostStage =
   | "open"
   /** Answers are locked and not yet shown. */
   | "locked"
+  /** A dare or story card is being performed: the host chooses who drew it and awards it. */
+  | "performing"
   /** The card is revealed: the results board. */
   | "revealed";
 
@@ -679,17 +800,19 @@ export function cardDrawHostScreen(snapshot: CardDrawHostScreenSnapshot | null):
   const round = snapshot.round;
   const stage: CardDrawHostStage =
     !round || snapshot.phase === "waiting_for_draw" ? "draw"
-      : snapshot.phase === "open" ? "open"
-        : snapshot.phase === "locked" ? "locked"
-          : snapshot.phase === "revealed" ? "revealed"
-            // A phase this app does not know: offer nothing that could be acted on.
-            : "loading";
+      : snapshot.phase === "revealed" ? "revealed"
+        // A dare or story card is never answered or locked: it waits for the award.
+        : round.performance && (snapshot.phase === "open" || snapshot.phase === "locked") ? "performing"
+          : snapshot.phase === "open" ? "open"
+            : snapshot.phase === "locked" ? "locked"
+              // A phase this app does not know: offer nothing that could be acted on.
+              : "loading";
 
   const cards = [...snapshot.cards]
     .map(({ cardNumber, played }) => ({ cardNumber, played }))
     .sort((a, b) => a.cardNumber - b.cardNumber);
 
-  const inPlay = stage === "open" || stage === "locked" || stage === "revealed" ? round : null;
+  const inPlay = stage === "open" || stage === "locked" || stage === "performing" || stage === "revealed" ? round : null;
   const answeredIds = new Set((inPlay?.submissions ?? []).map((submission) => submission.userId));
   const players = snapshot.standings.map(({ userId, userName }) => ({
     userId,

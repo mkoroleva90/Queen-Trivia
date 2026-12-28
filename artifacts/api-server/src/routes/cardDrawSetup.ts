@@ -59,6 +59,7 @@ import { decodeHtml } from "../lib/decodeHtml.ts";
 import {
   CARD_DRAW_MAX_CARDS,
   CARD_DRAW_MAX_CARD_NUMBER,
+  CARD_DRAW_PERFORMANCE_TYPES,
   CARD_DRAW_PREDICTION_TYPE,
   cardDrawAvailability,
   checkCardDrawDeck,
@@ -311,6 +312,13 @@ router.put("/games/:gameId/card-draw/deck", requireAdmin, async (req, res): Prom
         .where(and(eq(questionsTable.gameId, gameId), eq(questionsTable.questionType, CARD_DRAW_PREDICTION_TYPE)))
         .limit(1);
       if (prediction) return refuse(409, "card_draw_prediction_questions", COPY.cardDraw.predictionBlocksOptOut);
+      // The same goes for dare and story questions.
+      const [performance] = await tx
+        .select({ id: questionsTable.id })
+        .from(questionsTable)
+        .where(and(eq(questionsTable.gameId, gameId), inArray(questionsTable.questionType, [...CARD_DRAW_PERFORMANCE_TYPES])))
+        .limit(1);
+      if (performance) return refuse(409, "card_draw_performance_questions", COPY.cardDraw.performanceBlocksOptOut);
     }
 
     const questionIds = cards.map((card) => card.questionId);

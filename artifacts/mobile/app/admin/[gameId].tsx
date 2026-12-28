@@ -46,6 +46,7 @@ import { ADMIN_TOKEN_KEY } from '@/context/AdminAuthContext';
 import { useColors } from '@/hooks/useColors';
 import { API_BASE_URL } from '@/lib/apiBase';
 import { COPY } from '@workspace/copy';
+import { isCardDrawPerformanceType, questionTypesOffered } from '@workspace/card-draw-setup';
 import { OpenTdbQuestionMixSelector, type OpenTdbImportMode } from '@/components/admin/OpenTdbQuestionMixSelector';
 import { CardDrawDeckPanel } from '@/components/admin/CardDrawDeckPanel';
 import { PredictionChoicesEditor } from '@/components/admin/PredictionChoicesEditor';
@@ -58,7 +59,8 @@ type QType =
   | 'ordering' | 'slider'
   | 'image_recognition' | 'image_hotspot'
   | 'matching'
-  | 'prediction';
+  | 'prediction'
+  | 'dare' | 'story';
 
 type QForm = {
   questionText: string;
@@ -91,8 +93,11 @@ const DEFAULT_POINTS: Record<QType, number> = {
   multiple_choice: 10, multi_select: 10, true_false: 5,
   write_in: 15, short_response: 10, ordering: 15, slider: 10,
   image_recognition: 15, image_hotspot: 15, matching: 20,
-  // Card Draw scores every card one point.
+  // A prediction card scores one point.
   prediction: 1,
+  // A dare or a story can earn up to five points: the host gives 0 to 5.
+  dare: 5,
+  story: 5,
 };
 
 const TYPE_LABELS: Record<QType, string> = COPY.questionType;
@@ -103,6 +108,7 @@ const TYPE_ICONS: Record<QType, string> = {
   ordering: 'list', slider: 'options', image_recognition: 'image',
   image_hotspot: 'locate', matching: 'git-compare-outline',
   prediction: 'sparkles',
+  dare: 'flame', story: 'book',
 };
 
 const ALL_TYPES: QType[] = [
@@ -110,6 +116,7 @@ const ALL_TYPES: QType[] = [
   'write_in', 'short_response', 'ordering', 'slider',
   'image_recognition', 'image_hotspot', 'matching',
   'prediction',
+  'dare', 'story',
 ];
 
 function specialistFieldsForType(type: QType): Partial<QForm> {
@@ -188,7 +195,7 @@ function formFromQuestion(q: Question): QForm {
     choices: opts?.choices?.length
       ? (type === 'multi_select' || type === 'prediction' ? [...opts.choices] : [...opts.choices, '', ''])
       : ['', '', '', ''],
-    correctAnswer: type === 'matching' || type === 'multi_select' || type === 'image_hotspot' || type === 'short_response' || type === 'prediction' ? '' : ca,
+    correctAnswer: type === 'matching' || type === 'multi_select' || type === 'image_hotspot' || type === 'short_response' || type === 'prediction' || isCardDrawPerformanceType(type) ? '' : ca,
     correctChoices: type === 'multi_select' ? ca.split('|').filter(Boolean) : [],
     tfAnswer: ca === 'false' ? 'false' : 'true',
     alternateAnswers: type === 'short_response' ? '' : (opts?.alternateAnswers?.join(', ') ?? ''),
@@ -240,6 +247,10 @@ function buildPayload(form: QForm, orderIndex: number) {
       const choices = form.choices.map((c) => c.trim()).filter(Boolean);
       return { ...base, options: { choices }, correctAnswer: '' };
     }
+    // A dare or story question is its text: nothing to answer.
+    case 'dare':
+    case 'story':
+      return { ...base, options: null, correctAnswer: '' };
     case 'true_false':
       return { ...base, options: null, correctAnswer: form.tfAnswer };
     case 'ordering': {
@@ -409,6 +420,10 @@ function validateForm(form: QForm): string | null {
       if (form.questionType === 'image_recognition' && !form.correctAnswer.trim()) return COPY.questionEditor.validation.correctAnswerRequired;
       break;
     case 'true_false':
+      break;
+    // The text is the whole card.
+    case 'dare':
+    case 'story':
       break;
     default:
       if (!form.correctAnswer.trim()) return COPY.questionEditor.validation.correctAnswerRequired;
@@ -611,9 +626,7 @@ function QuestionFormModal({
           {/* Type selector */}
           <Text style={[s.fieldLabel, { color: colors.mutedForeground }]}>{COPY.questionEditor.typeLabel}</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.typeScroll}>
-            {ALL_TYPES
-              // A question that already is a prediction keeps its type on show.
-              .filter((t) => t !== 'prediction' || allowPrediction || form.questionType === 'prediction')
+            {questionTypesOffered(ALL_TYPES, allowPrediction, form.questionType)
               .map((t) => (
               <Pressable
                 key={t}
@@ -638,8 +651,8 @@ function QuestionFormModal({
             ))}
           </ScrollView>
 
-          {/* AI Fill button. A prediction question is about the people at the table: nothing to generate. */}
-          {form.questionType !== 'prediction' && <Pressable
+          {/* AI Fill button. A prediction, dare or story question is about the people at the table: nothing to generate. */}
+          {form.questionType !== 'prediction' && !isCardDrawPerformanceType(form.questionType) && <Pressable
             onPress={handleFillWithAI}
             disabled={aiLoading || pending}
             style={[s.aiFillBtn, { borderColor: '#a855f7' + '44', backgroundColor: '#a855f7' + '12' }]}
@@ -777,6 +790,13 @@ function QuestionFormModal({
           {/* Prediction (Card Draw): choices only, no correct answer */}
           {form.questionType === 'prediction' && (
             <PredictionChoicesEditor choices={form.choices} onChange={(choices) => set('choices', choices)} />
+          )}
+
+          {/* Dare and story (Card Draw): the text is the whole card */}
+          {isCardDrawPerformanceType(form.questionType) && (
+            <Text style={[s.fieldLabel, { color: colors.mutedForeground }]} testID="question-performance-help">
+              {COPY.questionEditor.specialist.performance[form.questionType]}
+            </Text>
           )}
 
           {/* True / False */}

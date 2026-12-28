@@ -17,7 +17,7 @@ import crypto from "node:crypto";
 import request from "supertest";
 import pg from "pg";
 import { cardDrawHostScreen } from "../../../../lib/card-draw-sync/src/index.ts";
-import { LOCAL_DECK } from "../../scripts/cardDrawLocalDeck.ts";
+import { LOCAL_TRIVIA_CARDS } from "../../scripts/cardDrawLocalDeck.ts";
 
 process.env.SESSION_SECRET = "test-secret-for-unit-tests-32chars!!";
 process.env.CARD_DRAW_SETUP_ENABLED = "true";
@@ -45,9 +45,12 @@ function roomCode(): string {
 type Host = { id: number; token: string };
 type Player = { userId: number; name: string; cookie: string[] };
 type Game = { id: number; code: string; questionIds: number[] };
+const LOCAL_DECK = LOCAL_TRIVIA_CARDS;
 const [LIGHTHOUSE, BAKER, FESTIVALS] = LOCAL_DECK as [typeof LOCAL_DECK[number], typeof LOCAL_DECK[number], typeof LOCAL_DECK[number]];
 const BAKER_ALIAS = (BAKER.options.alternateAnswers as string[])[0]!;
-const FESTIVALS_IN_ORDER = FESTIVALS.options.items as string[];
+const FESTIVAL_CHOICES = FESTIVALS.options.choices as string[];
+const FESTIVAL_RIGHT = FESTIVALS.correctAnswer;
+const FESTIVAL_WRONG = FESTIVAL_CHOICES.find((choice) => choice !== FESTIVAL_RIGHT)!;
 
 function adminToken(adminAccountId: number): string {
   const encoded = Buffer.from(JSON.stringify({ role: "admin", adminAccountId, iat: Date.now() })).toString("base64url");
@@ -229,8 +232,8 @@ describe("The host's Card Draw screen — 15 is drawn before 02", () => {
     assert.equal(screen.stage, "open");
     assert.equal(screen.cardNumber, 15);
     assert.equal(res.body.round.question.questionText, FESTIVALS.questionText);
-    // The prompt is shown as the players get it: not in the right order.
-    assert.notDeepEqual(res.body.round.question.options.items, FESTIVALS_IN_ORDER);
+    // The prompt is shown as the players get it: every choice, and nothing that marks the right one.
+    assert.deepEqual([...res.body.round.question.options.choices].sort(), [...FESTIVAL_CHOICES].sort());
     assert.deepEqual(screen.cards.map((card) => [card.cardNumber, card.played]), [[2, false], [7, false], [15, true]]);
     assert.equal(screen.answeredCount, 0);
     assertNothingRevealed(res.body, "card 15 just opened");
@@ -250,8 +253,8 @@ describe("The host's Card Draw screen — 15 is drawn before 02", () => {
 
   it("shows who has answered and the count — 4 of 5 — and nothing they chose", async () => {
     const [marigold, thaddeus, juniper, caspian] = players as [Player, Player, Player, Player, Player];
-    const right = FESTIVALS_IN_ORDER.join("|");
-    const wrong = [...FESTIVALS_IN_ORDER].reverse().join("|");
+    const right = FESTIVAL_RIGHT;
+    const wrong = FESTIVAL_WRONG;
     assert.equal((await send(marigold, game, roundId, { answer: right })).status, 201);
     assert.equal((await send(thaddeus, game, roundId, { answer: wrong })).status, 201);
     assert.equal((await send(juniper, game, roundId, { answer: right })).status, 201);
@@ -270,7 +273,8 @@ describe("The host's Card Draw screen — 15 is drawn before 02", () => {
     assertNothingRevealed(view, "card 15 open");
     // No new scores either: every total is still nought.
     assert.deepEqual(view.standings.map((standing) => standing.totalPoints), [0, 0, 0, 0, 0]);
-    assert.equal(JSON.stringify(view).includes(wrong), false);
+    // The choice is printed on the card; beyond the card itself, nobody's pick is shown.
+    assert.equal(JSON.stringify({ ...view, round: { ...view.round, question: null } }).includes(wrong), false);
   });
 
   it("comes back to the same card and the same count after a refresh", async () => {
@@ -299,7 +303,7 @@ describe("The host's Card Draw screen — 15 is drawn before 02", () => {
     assert.equal(screen.board, null);
     assertNothingRevealed(res.body, "card 15 locked");
     // The missing player is too late now.
-    const late = await send(players[4]!, game, roundId, { answer: FESTIVALS_IN_ORDER.join("|") });
+    const late = await send(players[4]!, game, roundId, { answer: FESTIVAL_RIGHT });
     assert.equal(late.status, 409);
     assert.equal(late.body.code, "answers_locked");
     beforeReveal = await hostView();
@@ -322,9 +326,9 @@ describe("The host's Card Draw screen — 15 is drawn before 02", () => {
     assert.equal(screen.cardNumber, 15);
     const [marigold, thaddeus, juniper, caspian, ottoline] = players as [Player, Player, Player, Player, Player];
     assert.deepEqual(screen.board, [
-      { userId: marigold.userId, userName: marigold.name, answer: FESTIVALS_IN_ORDER.join("|"), points: 1, totalPoints: 1, rank: 1 },
-      { userId: juniper.userId, userName: juniper.name, answer: FESTIVALS_IN_ORDER.join("|"), points: 1, totalPoints: 1, rank: 1 },
-      { userId: thaddeus.userId, userName: thaddeus.name, answer: [...FESTIVALS_IN_ORDER].reverse().join("|"), points: 0, totalPoints: 0, rank: 3 },
+      { userId: marigold.userId, userName: marigold.name, answer: FESTIVAL_RIGHT, points: 1, totalPoints: 1, rank: 1 },
+      { userId: juniper.userId, userName: juniper.name, answer: FESTIVAL_RIGHT, points: 1, totalPoints: 1, rank: 1 },
+      { userId: thaddeus.userId, userName: thaddeus.name, answer: FESTIVAL_WRONG, points: 0, totalPoints: 0, rank: 3 },
       { userId: caspian.userId, userName: caspian.name, answer: null, points: 0, totalPoints: 0, rank: 3 },
       { userId: ottoline.userId, userName: ottoline.name, answer: null, points: 0, totalPoints: 0, rank: 3 },
     ]);

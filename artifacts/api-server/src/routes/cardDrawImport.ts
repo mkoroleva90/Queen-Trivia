@@ -46,7 +46,9 @@ import {
 import {
   CARD_DRAW_MAX_CARDS,
   CARD_DRAW_MAX_CARD_NUMBER,
+  CARD_DRAW_PERFORMANCE_MAX_POINTS,
   CARD_DRAW_POINTS,
+  isCardDrawPerformanceType,
   cardDrawAvailability,
   isCardDrawQuestionType,
   isPlayableCardDrawQuestion,
@@ -183,7 +185,8 @@ router.post("/games/:gameId/card-draw/import", requireAdmin, async (req, res): P
         questionType: question.questionType,
         correctAnswer: question.correctAnswer,
         options: question.options,
-        points: CARD_DRAW_POINTS,
+        // A dare or a story can earn up to five points; any other card, one.
+        points: isCardDrawPerformanceType(question.questionType) ? CARD_DRAW_PERFORMANCE_MAX_POINTS : CARD_DRAW_POINTS,
         orderIndex: index,
       })))
       .returning({ id: questionsTable.id, orderIndex: questionsTable.orderIndex });

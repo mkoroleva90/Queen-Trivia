@@ -19,7 +19,7 @@ import {
   readCardDrawImport,
   type CardDrawImportCard,
 } from "../../../../lib/card-draw-import/src/index.ts";
-import { completeFixtureRows, fixtureCsv } from "../../../../lib/card-draw-import/src/fixture.ts";
+import { fixtureCsv } from "../../../../lib/card-draw-import/src/fixture.ts";
 
 process.env.SESSION_SECRET = "test-secret-for-unit-tests-32chars!!";
 process.env.CARD_DRAW_SETUP_ENABLED = "true";
@@ -46,17 +46,20 @@ type Host = { id: number; token: string };
 type Game = { id: number; code: string };
 type Player = { userId: number; participantId: number; name: string; cookie: string[] };
 
+/** The aliases the host types for card 02 while looking over the preview. */
+const BAKER_ALIASES = ["Dessie Plumtree", "Odessa"];
+
 /**
  * The cards a host would confirm for the fictional export: read from the
- * shuffled CSV, every key given, every flagged row replaced by a question.
+ * shuffled CSV as it is, with two aliases typed for the baker's card.
  */
 function confirmedDeck(): CardDrawImportCard[] {
   const read = readCardDrawImport(fixtureCsv());
   assert.equal(read.ok, true);
   if (!read.ok) throw new Error("unreachable");
-  const cards = cardDrawImportCards(completeFixtureRows(read.rows));
+  const cards = cardDrawImportCards(read.rows);
   assert.ok(cards, "the fixture deck is complete");
-  return cards;
+  return cards.map((card) => (card.cardNumber === 2 ? { ...card, aliases: BAKER_ALIASES } : card));
 }
 
 /** The deck with one card changed. */
@@ -224,7 +227,7 @@ describe("Card Draw import — a confirmed deck is saved whole", () => {
 
   it("answers without any answer key", () => {
     const keys = allKeys(response.body);
-    for (const key of ["correctAnswer", "correct_answer", "options", "alternateAnswers", "items", "choices", "acceptedAnswer", "aliases", "correctChoice"]) {
+    for (const key of ["correctAnswer", "correct_answer", "options", "alternateAnswers", "items", "choices", "acceptedAnswer", "aliases"]) {
       assert.equal(keys.has(key), false, key);
     }
   });
@@ -243,10 +246,12 @@ describe("Card Draw import — a confirmed deck is saved whole", () => {
     const deck = await storedDeck(game.id);
     assert.deepEqual(deck.map((card) => card.card_number), Array.from({ length: 18 }, (_, index) => index + 1));
     assert.deepEqual(deck.map((card) => card.order_index), Array.from({ length: 18 }, (_, index) => index));
-    assert.equal(deck.every((card) => card.points === 1), true);
+    // A dare or a story can earn up to five points; every other card, one.
+    assert.equal(deck.every((card) => card.points === (["dare", "story"].includes(card.question_type) ? 5 : 1)), true);
+    assert.equal(deck.some((card) => card.points === 5), true);
   });
 
-  it("stores multiple choice with the choice the host marked", async () => {
+  it("stores trivia with choices as multiple choice, keyed by the Accepted answer column", async () => {
     const [lighthouse] = await storedDeck(game.id);
     assert.equal(lighthouse!.question_type, "multiple_choice");
     assert.equal(lighthouse!.question_text, "Which fictional town has the tallest lighthouse?");
@@ -254,7 +259,7 @@ describe("Card Draw import — a confirmed deck is saved whole", () => {
     assert.equal(lighthouse!.correct_answer, "Quillhaven");
   });
 
-  it("stores a fill-in with the accepted text and aliases the host typed", async () => {
+  it("stores trivia without choices as a fill-in, with the accepted text and aliases the host typed", async () => {
     const baker = (await storedDeck(game.id))[1]!;
     assert.equal(baker.question_type, "write_in");
     assert.equal(baker.correct_answer, "Odessa Plumtree");
@@ -263,11 +268,29 @@ describe("Card Draw import — a confirmed deck is saved whole", () => {
     assert.equal((await storedDeck(game.id))[12]!.options, null);
   });
 
-  it("stores ordering in the order the host confirmed", async () => {
-    const festivals = (await storedDeck(game.id))[2]!;
-    assert.equal(festivals.question_type, "ordering");
-    assert.deepEqual(festivals.options, { items: ["Frostlight Fair", "Thaw Parade", "Lantern Regatta"] });
-    assert.equal(festivals.correct_answer, "Frostlight Fair|Thaw Parade|Lantern Regatta");
+  it("stores only the four kinds of card, each as the type the game plays", async () => {
+    const deck = await storedDeck(game.id);
+    assert.deepEqual(deck.map((card) => card.question_type), [
+      "multiple_choice", "write_in", "story", "prediction", "dare", "story",
+      "multiple_choice", "write_in", "multiple_choice", "dare", "prediction", "dare",
+      "write_in", "multiple_choice", "story", "multiple_choice", "prediction", "write_in",
+    ]);
+  });
+
+  it("stores a dare and a story as their text alone: no choices and no answer", async () => {
+    const deck = await storedDeck(game.id);
+    const dare = deck[4]!;
+    assert.equal(dare.question_type, "dare");
+    assert.equal(dare.question_text, "Hop on one foot while naming three fictional towns.");
+    assert.equal(dare.options, null);
+    assert.equal(dare.correct_answer, "");
+    const story = deck[2]!;
+    assert.equal(story.question_type, "story");
+    assert.equal(story.question_text, "Tell the story of your best day at a fictional festival.");
+    assert.equal(story.options, null);
+    assert.equal(story.correct_answer, "");
+    // A "Story or Dare" card is a story: the drawer tells it.
+    assert.equal(deck[5]!.question_type, "story");
   });
 
   it("stores a prediction with its choices and no answer", async () => {
@@ -284,18 +307,20 @@ describe("Card Draw import — a confirmed deck is saved whole", () => {
     assert.equal(deck[6]!.correct_answer, "Breakfast, obviously");
     assert.equal(deck[7]!.question_text, "Finish the rhyme:\nRoses are red,\nlanterns are ____");
     assert.equal(deck[8]!.question_text, "Who said \u201cthe tide waits for no baker\u201d \u2014 Odessa or Dessie?");
+    // The sheet's Accepted answer was typed with plain punctuation; the choice's own text is what is stored.
     assert.equal(deck[8]!.correct_answer, "Neither \u2014 it\u2019s a proverb");
     assert.equal(deck[17]!.question_text, 'The sign says "Closed for jam". Which fictional shop is it?');
   });
 
-  it("stores the replacement question of a Truth or Dare card, not the printed dare", async () => {
+  it("stores no alternative challenge and none of the sheet's other columns", async () => {
     const deck = await storedDeck(game.id);
-    assert.equal(deck[4]!.question_type, "write_in");
-    assert.equal(deck[4]!.question_text, "Which fictional town is known for its jam?");
     const everything = JSON.stringify(deck);
-    assert.equal(everything.includes("Hop on one foot"), false);
+    // The "Catch or alternate dare" column is not read.
     assert.equal(everything.includes("silliest thing you believed"), false);
-    assert.equal(deck.some((card) => card.question_type === "short_response"), false);
+    assert.equal(everything.includes("Lap"), false);
+    for (const type of ["ordering", "short_response", "essay", "true_false", "numerical"]) {
+      assert.equal(deck.some((card) => card.question_type === type), false, type);
+    }
   });
 
   it("is a one-time import: a second one is refused and changes nothing", async () => {
@@ -326,36 +351,43 @@ describe("Card Draw import — no partial import", () => {
     game = await seedEmptyDraft(host.id);
   });
 
-  it("one card without its key refuses the whole deck, and says which card", async () => {
-    const res = await importDeck(host, game, deckWith(1, { correctChoice: null }));
+  it("one trivia card without its key refuses the whole deck, and says which card", async () => {
+    const res = await importDeck(host, game, deckWith(1, { acceptedAnswer: "" }));
     assert.equal(res.status, 400);
     assert.equal(res.body.code, "card_draw_import_invalid");
     assert.deepEqual(res.body.rows, [{ cardNumber: 1, problems: ["correct_choice_missing"] }]);
     await assertNothingSaved(game);
   });
 
-  it("a fill-in without accepted text, and an ordering card left unconfirmed, are refused", async () => {
+  it("a fill-in without accepted text is refused", async () => {
     const noText = await importDeck(host, game, deckWith(2, { acceptedAnswer: "  " }));
     assert.equal(noText.status, 400);
     assert.deepEqual(noText.body.rows, [{ cardNumber: 2, problems: ["accepted_answer_missing"] }]);
-
-    const unconfirmed = await importDeck(host, game, deckWith(3, { orderConfirmed: false }));
-    assert.equal(unconfirmed.status, 400);
-    assert.deepEqual(unconfirmed.body.rows, [{ cardNumber: 3, problems: ["order_unconfirmed"] }]);
     await assertNothingSaved(game);
   });
 
-  it("a correct choice that is not one of the choices is refused", async () => {
-    const res = await importDeck(host, game, deckWith(1, { correctChoice: 3 }));
-    assert.equal(res.status, 400);
-    assert.deepEqual(res.body.rows, [{ cardNumber: 1, problems: ["correct_choice_missing"] }]);
+  it("an accepted answer that is not one of the choices is refused", async () => {
+    for (const acceptedAnswer of ["Tarn Hollow", "D", "Quill"]) {
+      const res = await importDeck(host, game, deckWith(1, { acceptedAnswer }));
+      assert.equal(res.status, 400, acceptedAnswer);
+      assert.deepEqual(res.body.rows, [{ cardNumber: 1, problems: ["correct_choice_missing"] }], acceptedAnswer);
+    }
+    await assertNothingSaved(game);
+  });
+
+  it("a dare, a story or a prediction without its prompt is refused", async () => {
+    for (const cardNumber of [5, 3, 4]) {
+      const res = await importDeck(host, game, deckWith(cardNumber, { prompt: " " }));
+      assert.equal(res.status, 400, String(cardNumber));
+      assert.deepEqual(res.body.rows, [{ cardNumber, problems: ["prompt_missing"] }], String(cardNumber));
+    }
     await assertNothingSaved(game);
   });
 
   it("invalid choices are refused: one choice, a repeat, a blank", async () => {
     for (const [choices, problems] of [
-      [["Mossford"], ["choices_too_few", "correct_choice_missing"]],
-      [["Mossford", "mossford", "Brindlewick"], ["choices_duplicate"]],
+      [["Quillhaven"], ["choices_too_few"]],
+      [["Mossford", "mossford", "Quillhaven"], ["choices_duplicate"]],
       [["Mossford", "Quillhaven", " "], ["choices_blank"]],
     ] as Array<[string[], string[]]>) {
       const res = await importDeck(host, game, deckWith(1, { choices }));
@@ -365,19 +397,29 @@ describe("Card Draw import — no partial import", () => {
     await assertNothingSaved(game);
   });
 
-  it("a missing number is refused and named", async () => {
-    const res = await importDeck(host, game, confirmedDeck().filter((card) => card.cardNumber !== 6));
-    assert.equal(res.status, 400);
-    assert.equal(res.body.code, "card_draw_import_invalid");
-    assert.deepEqual(res.body.missingNumbers, [6]);
-    await assertNothingSaved(game);
+  it("a deck that skips numbers is saved with the numbers on its cards", async () => {
+    const fresh = await seedEmptyDraft(host.id);
+    const skipped = new Set([3, 8, 14]);
+    const fifteen = confirmedDeck().filter((card) => !skipped.has(card.cardNumber));
+    assert.equal(fifteen.length, 15);
+    // Sent out of order: the cards are stored lowest number first.
+    const res = await importDeck(host, fresh, [...fifteen].reverse());
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const numbers = [1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 16, 17, 18];
+    assert.deepEqual(res.body.cards.map((card: { cardNumber: number }) => card.cardNumber), numbers);
+    const deck = await storedDeck(fresh.id);
+    assert.deepEqual(deck.map((card) => card.card_number), numbers);
+    assert.deepEqual(deck.map((card) => card.order_index), Array.from({ length: 15 }, (_, index) => index));
+    const kept = await counts(fresh.id);
+    assert.deepEqual([kept.questions, kept.cards, kept.question_count, kept.play_mode], [15, 15, 15, "card_draw"]);
+    // A number the deck skipped is not a card: it cannot be opened later.
+    assert.equal(deck.some((card) => skipped.has(card.card_number)), false);
   });
 
   it("a duplicate number is refused and named", async () => {
     const res = await importDeck(host, game, deckWith(9, { cardNumber: 4 }));
     assert.equal(res.status, 400);
     assert.deepEqual(res.body.duplicateNumbers, [4]);
-    assert.deepEqual(res.body.missingNumbers, [9]);
     await assertNothingSaved(game);
   });
 
@@ -388,22 +430,26 @@ describe("Card Draw import — no partial import", () => {
     await assertNothingSaved(game);
   });
 
-  it("a volunteer scene is refused until Card Draw can play one", async () => {
-    const res = await importDeck(host, game, deckWith(5, {
-      format: "volunteer_scene",
-      prompt: "",
-      acceptedAnswer: "",
-      scene: "Hop on one foot while naming three fictional towns.",
-    }));
-    assert.equal(res.status, 400);
-    assert.deepEqual(res.body.rows, [{ cardNumber: 5, problems: ["format_unavailable"] }]);
+  it("every other format is refused: only trivia, dare, predict and story are cards", async () => {
+    for (const format of [
+      "multiple_choice", "short_blank", "ordering", "prediction", "volunteer_scene",
+      "essay", "short_response", "true_false", "numerical", "truth", "Trivia", "",
+    ]) {
+      const res = await importDeck(host, game, deckWith(5, { format: format as CardDrawImportCard["format"] }));
+      assert.equal(res.status, 400, format);
+    }
     await assertNothingSaved(game);
   });
 
-  it("an essay or any other format is refused", async () => {
-    for (const format of ["essay", "short_response", "true_false", ""]) {
-      const res = await importDeck(host, game, deckWith(5, { format: format as CardDrawImportCard["format"] }));
-      assert.equal(res.status, 400, format);
+  it("an alternative challenge, a scene or an ordering key beside a card is refused", async () => {
+    for (const extra of [
+      { alternate: "Tell us the silliest thing you believed as a child." },
+      { scene: "Hop on one foot while naming three fictional towns." },
+      { orderConfirmed: true },
+      { correctChoice: 1 },
+    ]) {
+      const withExtra = confirmedDeck().map((card) => (card.cardNumber === 5 ? { ...card, ...extra } : card));
+      assert.equal((await importDeck(host, game, withExtra)).status, 400, JSON.stringify(extra));
     }
     await assertNothingSaved(game);
   });
@@ -583,14 +629,34 @@ describe("Card Draw import — the saved keys are the ones that score", () => {
     assert.deepEqual(await play(2, ["odessa plumtree", "Dessie Plumtree"]), [1, 1]);
   });
 
-  it("ordering: only the confirmed order scores", async () => {
-    assert.deepEqual(
-      await play(3, ["Frostlight Fair|Thaw Parade|Lantern Regatta", "Thaw Parade|Frostlight Fair|Lantern Regatta"]),
-      [1, 0],
-    );
-  });
-
   it("a choice that holds a comma is matched whole", async () => {
     assert.deepEqual(await play(7, ["Breakfast, obviously", "Lunch"]), [1, 0]);
+  });
+
+  it("a dare takes no answer from a phone: the host gives the points", async () => {
+    const opened = await asHost(host).post(`/api/games/${game.id}/card-draw/rounds`, { cardNumber: 5 });
+    assert.equal(opened.status, 201, JSON.stringify(opened.body));
+    const roundId = opened.body.round.roundId as number;
+    assert.equal(opened.body.round.question.questionType, "dare");
+    const sent = await asPlayer(thaddeus).post(`${round(roundId)}/submissions`, { answer: "done" });
+    assert.equal(sent.status, 409);
+    assert.equal(sent.body.code, "no_answers_on_card");
+    const awarded = await asHost(host).post(`${round(roundId)}/award`, { userId: thaddeus.userId, points: 3 });
+    assert.equal(awarded.status, 200, JSON.stringify(awarded.body));
+    const points = [marigold, thaddeus].map((player) =>
+      (awarded.body.round.results as Array<{ userId: number; points: number }>)
+        .find((row) => row.userId === player.userId)!.points);
+    assert.deepEqual(points, [0, 3]);
+    assert.equal((await asHost(host).post(`${round(roundId)}/draw-next`)).status, 200);
+  });
+
+  it("a story is awarded the same way, and 0 points changes no total", async () => {
+    const opened = await asHost(host).post(`/api/games/${game.id}/card-draw/rounds`, { cardNumber: 6 });
+    assert.equal(opened.status, 201, JSON.stringify(opened.body));
+    const roundId = opened.body.round.roundId as number;
+    assert.equal(opened.body.round.question.questionType, "story");
+    const awarded = await asHost(host).post(`${round(roundId)}/award`, { userId: marigold.userId, points: 0 });
+    assert.equal(awarded.status, 200, JSON.stringify(awarded.body));
+    assert.equal((awarded.body.round.results as Array<{ points: number }>).every((row) => row.points === 0), true);
   });
 });

@@ -258,6 +258,8 @@ export const QuestionInputQuestionType = {
   image_hotspot: 'image_hotspot',
   short_response: 'short_response',
   prediction: 'prediction',
+  dare: 'dare',
+  story: 'story',
 } as const;
 
 /**
@@ -305,6 +307,8 @@ export const QuestionUpdateQuestionType = {
   image_hotspot: 'image_hotspot',
   short_response: 'short_response',
   prediction: 'prediction',
+  dare: 'dare',
+  story: 'story',
 } as const;
 
 /**
@@ -495,6 +499,8 @@ export const QuestionQuestionType = {
   image_hotspot: 'image_hotspot',
   short_response: 'short_response',
   prediction: 'prediction',
+  dare: 'dare',
+  story: 'story',
 } as const;
 
 /**
@@ -700,8 +706,9 @@ export type CardDrawQuestionQuestionType = typeof CardDrawQuestionQuestionType[k
 export const CardDrawQuestionQuestionType = {
   multiple_choice: 'multiple_choice',
   write_in: 'write_in',
-  ordering: 'ordering',
   prediction: 'prediction',
+  dare: 'dare',
+  story: 'story',
 } as const;
 
 /**
@@ -747,6 +754,21 @@ export interface CardDrawPlayerPrediction {
 }
 
 /**
+ * A dare or story card as one player sees it. Who performed it and the points the host gave them (0 to 5), once the host has said, and whether that is this player.
+ */
+export interface CardDrawPlayerPerformance {
+  /** @nullable */
+  performerName: string | null;
+  isPerformer: boolean;
+  /**
+   * @minimum 0
+   * @maximum 5
+   * @nullable
+   */
+  points: number | null;
+}
+
+/**
  * The active round as one player sees it. Their own submission only, and after the host reveals the card their own award and total; never the official answer or other players' answers.
  */
 export interface CardDrawPlayerRound {
@@ -760,6 +782,7 @@ export interface CardDrawPlayerRound {
   /** @nullable */
   predictedAnswer: string | null;
   prediction: CardDrawPlayerPrediction | null;
+  performance: CardDrawPlayerPerformance | null;
   result: CardDrawPlayerResult | null;
 }
 
@@ -849,6 +872,22 @@ export interface CardDrawHostPrediction {
 }
 
 /**
+ * A dare or story card on the host screen. Who performed it and the points the host gave them (0 to 5), once the host has awarded the card.
+ */
+export interface CardDrawHostPerformance {
+  /** @nullable */
+  performerUserId: number | null;
+  /** @nullable */
+  performerName: string | null;
+  /**
+   * @minimum 0
+   * @maximum 5
+   * @nullable
+   */
+  points: number | null;
+}
+
+/**
  * The active round as the host screen sees it. results stays null until the round is revealed. The answer key is never here; it is shown only in final results.
  */
 export interface CardDrawHostRound {
@@ -866,6 +905,7 @@ export interface CardDrawHostRound {
   /** @nullable */
   results: CardDrawHostResult[] | null;
   prediction: CardDrawHostPrediction | null;
+  performance: CardDrawHostPerformance | null;
 }
 
 /**
@@ -933,27 +973,22 @@ export type CardDrawImportCardInputFormat = typeof CardDrawImportCardInputFormat
 
 
 export const CardDrawImportCardInputFormat = {
-  multiple_choice: 'multiple_choice',
-  write_in: 'write_in',
-  ordering: 'ordering',
-  prediction: 'prediction',
-  volunteer_scene: 'volunteer_scene',
+  trivia: 'trivia',
+  dare: 'dare',
+  predict: 'predict',
+  story: 'story',
 } as const;
 
 /**
- * One card of an imported deck, as the host confirmed it. Every answer key in it was given by the host. correctChoice is the position of the right choice of a multiple-choice card, acceptedAnswer and aliases are the accepted texts of a fill-in card, and orderConfirmed says the choices of an ordering card are listed in the correct order.
+ * One card of an imported deck, as the host confirmed it. A trivia card is multiple choice when it has choices and a short fill-in when it has none; either way acceptedAnswer is its answer, read from the file or given by the host, and aliases are other accepted spellings of a fill-in. A predict card has choices and no answer. A dare or story card has only its prompt.
  */
 export interface CardDrawImportCardInput {
   cardNumber: number;
   format: CardDrawImportCardInputFormat;
   prompt: string;
   choices: string[];
-  /** @nullable */
-  correctChoice: number | null;
   acceptedAnswer: string;
   aliases: string[];
-  orderConfirmed: boolean;
-  scene: string;
 }
 
 /**

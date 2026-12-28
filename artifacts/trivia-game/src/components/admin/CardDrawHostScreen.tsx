@@ -1,21 +1,27 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Hourglass, Loader2, Lock, WifiOff, X } from "lucide-react";
+import { Check, Crown, Hourglass, Loader2, Lock, WifiOff, X } from "lucide-react";
 import { COPY } from "@workspace/copy";
 import { getListGamesQueryKey, type CardDrawHostView, type Game } from "@workspace/api-client-react";
 import {
+  CARD_DRAW_PERFORMANCE_PASS,
+  CARD_DRAW_PERFORMANCE_SCORES,
   cardDrawGridColumns,
   cardDrawHostErrorMessage,
+  cardDrawHostPerformance,
   cardDrawHostPrediction,
   cardDrawHostScreen,
+  cardDrawPerformanceScoreColor,
   describeCardDrawAnswer,
+  type CardDrawPerformancePoints,
 } from "@workspace/card-draw-sync";
 import { formatCardNumber } from "@workspace/card-draw-setup";
 import { useCardDrawHostSync } from "@/hooks/useCardDrawSync";
 import { getSafeImageUrl } from "@/pages/GamePlay";
 import { CardDrawPredictionSummary } from "@/components/admin/CardDrawPredictionSummary";
 import {
+  awardCardDrawRound,
   drawNextCardDrawCard,
   finishCardDrawGame,
   lockCardDrawRound,
@@ -45,6 +51,10 @@ const PRIMARY_BTN =
  * A prediction card names its featured player, asks before locking without
  * their answer (keep waiting, or void the card), and once revealed shows
  * their answer, their prediction and how the others guessed.
+ * A dare or story card is performed at the table: the host chooses who drew
+ * it, taps a score from 1 to 5 (or Pass, for 0 points) and confirms the
+ * player and the score before it is saved. Saving reveals the card, and the
+ * award is shown above the board.
  * The mobile twin is artifacts/mobile/components/admin/CardDrawHostScreen.tsx.
  */
 export function CardDrawHostScreen({ game, onFinished }: Props) {
@@ -70,6 +80,12 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
   // Set only while the card in play is a prediction card.
   const prediction = cardDrawHostPrediction(snapshot);
   const featuredName = prediction?.featuredName ?? COPY.cardDrawHost.featuredFallback;
+  // Set only while the card in play is a dare or story card.
+  const performance = cardDrawHostPerformance(snapshot);
+  // The player the host has picked as the one who drew the card, before awarding it.
+  const [performerId, setPerformerId] = useState<number | null>(null);
+  // The score the host tapped for that player, waiting to be confirmed. Nothing is saved until then.
+  const [pendingPoints, setPendingPoints] = useState<CardDrawPerformancePoints | null>(null);
   // Only say "reconnecting" once there has been a connection to lose.
   const wasConnected = useRef(false);
   if (connected) wasConnected.current = true;
@@ -77,6 +93,8 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
   // A question asked about one card does not carry over to the next.
   useEffect(() => {
     setConfirm(null);
+    setPerformerId(null);
+    setPendingPoints(null);
   }, [roundId, screen.stage]);
 
   const failed = (err: unknown) => {
@@ -144,8 +162,32 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
   const cardLabel = screen.cardNumber === null ? "" : formatCardNumber(screen.cardNumber);
   const canFinish = screen.stage === "draw" || screen.stage === "revealed";
   const imageUrl = getSafeImageUrl(round?.question?.imageUrl);
-  const options = round?.question?.options as { choices?: string[]; items?: string[] } | null | undefined;
-  const listed = round?.question?.questionType === "ordering" ? options?.items : options?.choices;
+  const options = round?.question?.options as { choices?: string[] } | null | undefined;
+  const listed = options?.choices;
+
+  const performerName = screen.players.find((player) => player.userId === performerId)?.userName ?? null;
+
+  /** What an award is called: its score's own name, or a pass. */
+  const awardName = (points: number) => (points === CARD_DRAW_PERFORMANCE_PASS
+    ? COPY.cardDraw.performancePassLabel
+    : COPY.cardDraw.performanceScoreLabels[points] ?? "");
+
+  // Saves the score the host confirmed. One request at a time; the server
+  // keeps the first award, so a repeat changes nothing.
+  const saveAward = () => {
+    if (busy || roundId === null || performerId === null || pendingPoints === null) return;
+    setBusy(true);
+    setError(null);
+    awardCardDrawRound(game.id, roundId, performerId, pendingPoints)
+      .then((view) => { ingest(view); })
+      .catch((err: unknown) => {
+        setPendingPoints(null);
+        setError(cardDrawHostErrorMessage(err) ?? COPY.cardDrawHost.awardFailed);
+        // Whatever happened, show what the server now holds.
+        void refresh();
+      })
+      .finally(() => setBusy(false));
+  };
 
   // ── The card in play: its number and prompt ──
   const prompt = round && (
@@ -161,6 +203,11 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
       {prediction && screen.stage !== "revealed" && (
         <p className="text-lg font-semibold text-[#ffe500]" data-testid="card-draw-prediction-about">
           {COPY.cardDrawHost.predictionAbout(featuredName)}
+        </p>
+      )}
+      {performance && screen.stage !== "revealed" && (
+        <p className="text-lg font-semibold text-[#ffe500]" data-testid="card-draw-perform-about">
+          {COPY.cardDrawHost.performAbout[performance.kind]}
         </p>
       )}
       {imageUrl && (
@@ -331,12 +378,124 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
       );
       break;
 
+    case "performing":
+      body = (
+        <div className="space-y-4">
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            {prompt}
+            <div className={`${PANEL} p-5 space-y-4`} data-testid="card-draw-performer-picker">
+              <div>
+                <p className="text-2xl font-black text-[#eef2f8]">{COPY.cardDrawHost.performPickTitle}</p>
+                <p className="mt-1 text-sm text-[#9aa6bc]">{COPY.cardDrawHost.performPickHint}</p>
+              </div>
+              {screen.players.length === 0 ? (
+                <p className="text-sm text-[#9aa6bc]">{COPY.cardDrawHost.noPlayers}</p>
+              ) : (
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {screen.players.map((player) => {
+                    const picked = performerId === player.userId;
+                    return (
+                      <li key={player.userId}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-pressed={picked}
+                          aria-label={COPY.cardDrawHost.performPickLabel(player.userName)}
+                          onClick={() => setPerformerId(player.userId)}
+                          className={`flex w-full items-center gap-3 rounded-xl border-2 px-4 py-3 text-left transition disabled:opacity-60 ${
+                            picked ? "border-[#ffe500] bg-[#ffe500]/10" : "border-[#1b2740] bg-[#0a1019] hover:border-[#33415c]"
+                          }`}
+                        >
+                          {picked
+                            ? <Check className="h-5 w-5 shrink-0 text-[#ffe500]" />
+                            : <span className="h-5 w-5 shrink-0 rounded-full border-2 border-[#33415c]" />}
+                          <span className="min-w-0 flex-1 truncate text-lg font-semibold text-[#eef2f8]">{player.userName}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+          {/* The full width of the screen, so each score button is large enough to tap from arm's length. */}
+          <div className={`${PANEL} p-5 space-y-4`} data-testid="card-draw-score-panel">
+            <p className="text-2xl font-black text-[#eef2f8]" data-testid="card-draw-score-title">
+              {performerName === null ? COPY.cardDrawHost.scoreNeedsPlayer : COPY.cardDrawHost.scoreTitle(performerName)}
+            </p>
+            {/* Side by side on a tablet; one under another on a narrow screen, where five across would be too small. */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-5 sm:gap-3">
+              {CARD_DRAW_PERFORMANCE_SCORES.map((points) => {
+                const color = cardDrawPerformanceScoreColor(points);
+                const label = COPY.cardDraw.performanceScoreLabels[points];
+                return (
+                  <button
+                    key={points}
+                    type="button"
+                    disabled={busy || performerId === null}
+                    aria-label={COPY.cardDrawHost.scoreBtnLabel(points, label)}
+                    onClick={() => setPendingPoints(points)}
+                    data-testid={`card-draw-score-${points}`}
+                    style={{ borderColor: color, backgroundColor: `${color}1f`, boxShadow: `0 10px 28px -14px ${color}` }}
+                    className="flex min-h-[72px] items-center gap-4 rounded-2xl border-2 px-5 py-3 transition hover:-translate-y-0.5 hover:brightness-125 active:translate-y-0 disabled:opacity-40 disabled:hover:translate-y-0 sm:min-h-[148px] sm:flex-col sm:justify-center sm:gap-2 sm:px-2 sm:py-4"
+                  >
+                    {points === 5
+                      ? <Crown className="h-5 w-5" style={{ color }} aria-hidden="true" />
+                      : <span className="hidden h-5 sm:block" aria-hidden="true" />}
+                    <span className="text-5xl font-black leading-none tabular-nums sm:text-6xl" style={{ color }}>{points}</span>
+                    <span className="text-sm font-extrabold uppercase leading-tight tracking-wide text-[#eef2f8] sm:text-center sm:text-[13px]">
+                      {label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              disabled={busy || performerId === null}
+              onClick={() => setPendingPoints(CARD_DRAW_PERFORMANCE_PASS)}
+              data-testid="card-draw-score-pass"
+              className="flex w-full items-baseline justify-center gap-2 rounded-2xl border-2 border-dashed border-[#33415c] bg-[#0a1019] px-4 py-3 transition hover:brightness-125 disabled:opacity-40"
+            >
+              <span className="text-lg font-extrabold uppercase tracking-wider text-[#eef2f8]">{COPY.cardDrawHost.passBtn}</span>
+              <span className="text-sm font-semibold text-[#9aa6bc]">{COPY.cardDrawHost.passBtnNote}</span>
+            </button>
+          </div>
+        </div>
+      );
+      break;
+
     case "revealed":
       body = (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           {prompt}
           <div className="space-y-4">
             {prediction && <CardDrawPredictionSummary prediction={prediction} />}
+            {/* A dare or story card: who drew it and what the host gave, large enough to read across the room. */}
+            {performance && performance.points !== null && (
+              <div
+                className="rounded-2xl border-2 p-6 text-center"
+                style={{
+                  borderColor: cardDrawPerformanceScoreColor(performance.points),
+                  backgroundColor: `${cardDrawPerformanceScoreColor(performance.points)}1a`,
+                }}
+                role="status"
+                data-testid="card-draw-award-banner"
+              >
+                <p className="break-words text-2xl font-extrabold text-[#eef2f8]">
+                  {COPY.cardDrawHost.awardedTitle(performance.performerName ?? COPY.cardDrawHost.performedTag)}
+                </p>
+                <p
+                  className="mt-1 text-7xl font-black leading-none tabular-nums"
+                  style={{ color: cardDrawPerformanceScoreColor(performance.points) }}
+                >
+                  {performance.points}
+                </p>
+                <p className="mt-2 text-lg font-extrabold uppercase tracking-wider text-[#eef2f8]">
+                  {COPY.cardDraw.performancePoints(performance.points)} · {awardName(performance.points)}
+                </p>
+              </div>
+            )}
             <div className={`${PANEL} p-5 space-y-3`}>
               <p className="text-xs font-bold uppercase tracking-[.2em] text-[#66728a]">{COPY.cardDrawHost.boardTitle}</p>
               <div className="overflow-x-auto">
@@ -352,7 +511,13 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
                   </thead>
                   <tbody>
                     {(screen.board ?? []).map((row) => {
-                      const shown = describeCardDrawAnswer(row.answer, round?.question?.questionType);
+                      const shown = describeCardDrawAnswer(row.answer);
+                      // On a dare or story card nobody sent anything: the line says who drew it.
+                      const performed = performance
+                        ? (performance.performerUserId === row.userId
+                            ? COPY.cardDrawHost.performedTag
+                            : COPY.cardDrawHost.notPerformedMark)
+                        : null;
                       // The featured player's line shows both of their choices.
                       const both = prediction?.outcome?.kind === "scored"
                         && prediction.featuredUserId === row.userId
@@ -366,10 +531,8 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
                         <tr key={row.userId} className="border-t border-[#1b2740] align-top text-[#eef2f8]">
                           <td className="py-3 pr-3 text-xl font-black tabular-nums text-[#9aa6bc]">{row.rank}</td>
                           <td className="py-3 pr-3 text-lg font-bold">{row.userName}</td>
-                          <td className={`py-3 pr-3 text-base ${shown.kind === "none" ? "text-[#66728a]" : ""}`}>
-                            {both ?? (shown.kind === "list"
-                              ? shown.items.join(" → ")
-                              : shown.kind === "text" ? shown.text : COPY.cardDrawHost.noAnswer)}
+                          <td className={`py-3 pr-3 text-base ${performed === null && shown.kind === "none" ? "text-[#66728a]" : ""}`}>
+                            {performed ?? both ?? (shown.kind === "text" ? shown.text : COPY.cardDrawHost.noAnswer)}
                           </td>
                           <td className={`py-3 pr-3 text-right text-xl font-black tabular-nums ${row.points > 0 ? "text-[#35d07f]" : "text-[#66728a]"}`}>
                             {COPY.cardDrawHost.pointChange(row.points)}
@@ -381,7 +544,7 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
                   </tbody>
                 </table>
               </div>
-              {!prediction && <p className="text-xs text-[#66728a]">{COPY.cardDrawHost.keyNote}</p>}
+              {!prediction && !performance && <p className="text-xs text-[#66728a]">{COPY.cardDrawHost.keyNote}</p>}
             </div>
             <button
               type="button"
@@ -427,10 +590,67 @@ export function CardDrawHostScreen({ game, onFinished }: Props) {
     document.body,
   );
 
+  // The award the host is about to save: who and how much, shown before anything is saved.
+  const awardDialog = pendingPoints !== null && performerName !== null && createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060d17]/90 p-4 backdrop-blur-sm">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="card-draw-award-confirm-title"
+        className="w-full max-w-md space-y-5 rounded-2xl border border-[#1b2740] bg-[#0f1724] p-6 text-center"
+        data-testid="card-draw-award-confirm"
+      >
+        <p id="card-draw-award-confirm-title" className="text-sm font-bold uppercase tracking-[.2em] text-[#9aa6bc]">
+          {COPY.cardDrawHost.confirmTitle}
+        </p>
+        <p className="break-words text-3xl font-black text-[#eef2f8]" data-testid="card-draw-award-confirm-player">
+          {performerName}
+        </p>
+        <div
+          className="rounded-2xl border-2 px-4 py-5"
+          style={{
+            borderColor: cardDrawPerformanceScoreColor(pendingPoints),
+            backgroundColor: `${cardDrawPerformanceScoreColor(pendingPoints)}1f`,
+          }}
+          data-testid="card-draw-award-confirm-score"
+        >
+          <p className="text-7xl font-black leading-none tabular-nums" style={{ color: cardDrawPerformanceScoreColor(pendingPoints) }}>
+            {pendingPoints}
+          </p>
+          <p className="mt-2 text-base font-extrabold uppercase tracking-wider text-[#eef2f8]">
+            {COPY.cardDraw.performancePoints(pendingPoints)} · {awardName(pendingPoints)}
+          </p>
+        </div>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setPendingPoints(null)}
+            data-testid="card-draw-award-change"
+            className="flex-1 rounded-xl border border-[#1b2740] py-4 text-base font-semibold text-[#9aa6bc] transition hover:brightness-110 disabled:opacity-50"
+          >
+            {COPY.cardDrawHost.confirmChangeBtn}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={saveAward}
+            data-testid="card-draw-award-save"
+            className="flex-1 rounded-xl bg-[#ff0080] py-4 text-base font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+          >
+            {busy ? COPY.cardDrawHost.confirmSaving : COPY.cardDrawHost.confirmSaveBtn}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+
   return (
     // The extra padding clears the console's fixed bars on a tablet held upright.
     <div className="space-y-5 animate-in fade-in duration-300 md:pt-6 md:pb-10 lg:pt-0 lg:pb-0" data-card-draw-host-stage={screen.stage}>
       {dialog}
+      {awardDialog}
 
       {/* ── Topbar: LIVE badge · title · room code · finish ── */}
       <div className="flex flex-wrap items-center gap-3 border-b border-[#16223a] pb-4">

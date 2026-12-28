@@ -6,11 +6,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { COPY } from '@workspace/copy';
 import { getListGamesQueryKey, type CardDrawHostView, type Game } from '@workspace/api-client-react';
 import {
+  CARD_DRAW_PERFORMANCE_PASS,
+  CARD_DRAW_PERFORMANCE_SCORES,
   cardDrawGridColumns,
   cardDrawHostErrorMessage,
+  cardDrawHostPerformance,
   cardDrawHostPrediction,
   cardDrawHostScreen,
+  cardDrawPerformanceScoreColor,
   describeCardDrawAnswer,
+  type CardDrawPerformancePoints,
 } from '@workspace/card-draw-sync';
 import { formatCardNumber } from '@workspace/card-draw-setup';
 import { Text } from '@/components/ThemedText';
@@ -18,6 +23,7 @@ import { useCardDrawHostSync } from '@/hooks/useCardDrawSync';
 import { FittedImage, getSafeImageUrl } from '@/app/game/[id]';
 import { CardDrawPredictionSummary } from '@/components/admin/CardDrawPredictionSummary';
 import {
+  awardCardDrawRound,
   drawNextCardDrawCard,
   finishCardDrawGame,
   lockCardDrawRound,
@@ -41,6 +47,10 @@ type Props = {
  * A prediction card names its featured player, asks before locking without
  * their answer (keep waiting, or void the card), and once revealed shows
  * their answer, their prediction and how the others guessed.
+ * A dare or story card is performed at the table: the host chooses who drew
+ * it, taps a score from 1 to 5 (or Pass, for 0 points) and confirms the
+ * player and the score before it is saved. Saving reveals the card, and the
+ * award is shown above the board.
  * The web twin is artifacts/trivia-game/src/components/admin/CardDrawHostScreen.tsx.
  */
 export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
@@ -48,6 +58,8 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
   const { width, height } = useWindowDimensions();
   // Side by side on a tablet held sideways; stacked when upright or on a phone.
   const wide = width > height && width >= 700;
+  // The five score buttons sit side by side when there is room for them to stay large.
+  const scoresAcross = width >= 640;
   const queryClient = useQueryClient();
   const finishedRef = useRef(false);
   const finished = () => {
@@ -69,6 +81,12 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
   // Set only while the card in play is a prediction card.
   const prediction = cardDrawHostPrediction(snapshot);
   const featuredName = prediction?.featuredName ?? COPY.cardDrawHost.featuredFallback;
+  // Set only while the card in play is a dare or story card.
+  const performance = cardDrawHostPerformance(snapshot);
+  // The player the host has picked as the one who drew the card, before awarding it.
+  const [performerId, setPerformerId] = useState<number | null>(null);
+  // The score the host tapped for that player, waiting to be confirmed. Nothing is saved until then.
+  const [pendingPoints, setPendingPoints] = useState<CardDrawPerformancePoints | null>(null);
   // Only say "reconnecting" once there has been a connection to lose.
   const wasConnected = useRef(false);
   if (connected) wasConnected.current = true;
@@ -76,6 +94,8 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
   // A question asked about one card does not carry over to the next.
   useEffect(() => {
     setConfirm(null);
+    setPerformerId(null);
+    setPendingPoints(null);
   }, [roundId, screen.stage]);
 
   const failed = (err: unknown) => {
@@ -143,8 +163,32 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
   const cardLabel = screen.cardNumber === null ? '' : formatCardNumber(screen.cardNumber);
   const canFinish = screen.stage === 'draw' || screen.stage === 'revealed';
   const imageUrl = getSafeImageUrl(round?.question?.imageUrl);
-  const options = round?.question?.options as { choices?: string[]; items?: string[] } | null | undefined;
-  const listed = round?.question?.questionType === 'ordering' ? options?.items : options?.choices;
+  const options = round?.question?.options as { choices?: string[] } | null | undefined;
+  const listed = options?.choices;
+
+  const performerName = screen.players.find((player) => player.userId === performerId)?.userName ?? null;
+
+  /** What an award is called: its score's own name, or a pass. */
+  const awardName = (points: number) => (points === CARD_DRAW_PERFORMANCE_PASS
+    ? COPY.cardDraw.performancePassLabel
+    : COPY.cardDraw.performanceScoreLabels[points] ?? '');
+
+  // Saves the score the host confirmed. One request at a time; the server
+  // keeps the first award, so a repeat changes nothing.
+  const saveAward = () => {
+    if (busy || roundId === null || performerId === null || pendingPoints === null) return;
+    setBusy(true);
+    setError(null);
+    awardCardDrawRound(game.id, roundId, performerId, pendingPoints)
+      .then((view) => { ingest(view); })
+      .catch((err: unknown) => {
+        setPendingPoints(null);
+        setError(cardDrawHostErrorMessage(err) ?? COPY.cardDrawHost.awardFailed);
+        // Whatever happened, show what the server now holds.
+        void refresh();
+      })
+      .finally(() => setBusy(false));
+  };
   const columns = cardDrawGridColumns(screen.cards.length);
   // The fewer numbers on a row, the larger each one is drawn; smaller again on a phone.
   const gridWidth = (wide && (snapshot?.standings.length ?? 0) > 0 ? width - 316 : width) - 72;
@@ -160,6 +204,11 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
       {prediction && screen.stage !== 'revealed' && (
         <Text style={s.predictionAbout} testID="card-draw-prediction-about">
           {COPY.cardDrawHost.predictionAbout(featuredName)}
+        </Text>
+      )}
+      {performance && screen.stage !== 'revealed' && (
+        <Text style={s.predictionAbout} testID="card-draw-perform-about">
+          {COPY.cardDrawHost.performAbout[performance.kind]}
         </Text>
       )}
       {imageUrl && <FittedImage uri={imageUrl} style={{ borderRadius: 12 }} />}
@@ -332,12 +381,122 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
       );
       break;
 
+    case 'performing':
+      body = (
+        <View style={s.columns}>
+          <View style={[s.columns, wide ? s.row : null]}>
+            {prompt}
+            <View style={[s.panel, wide ? { flex: 1.4 } : null]} testID="card-draw-performer-picker">
+              <Text style={s.pickTitle}>{COPY.cardDrawHost.performPickTitle}</Text>
+              <Text style={s.muted}>{COPY.cardDrawHost.performPickHint}</Text>
+              {screen.players.length === 0 ? (
+                <Text style={s.muted}>{COPY.cardDrawHost.noPlayers}</Text>
+              ) : (
+                // Two across on a wide screen, so the score buttons below stay in view.
+                <View style={wide ? s.pickGrid : s.pickList}>
+                  {screen.players.map((player) => {
+                    const picked = performerId === player.userId;
+                    return (
+                      <Pressable
+                        key={player.userId}
+                        accessibilityRole="button"
+                        accessibilityLabel={COPY.cardDrawHost.performPickLabel(player.userName)}
+                        accessibilityState={{ selected: picked, disabled: busy }}
+                        disabled={busy}
+                        onPress={() => setPerformerId(player.userId)}
+                        style={[
+                          s.pickRow, wide ? s.pickRowHalf : null, picked ? s.pickRowOn : null,
+                          busy ? { opacity: 0.6 } : null,
+                        ]}
+                      >
+                        <Ionicons
+                          name={picked ? 'checkmark-circle' : 'ellipse-outline'}
+                          size={22}
+                          color={picked ? '#ffe500' : '#33415c'}
+                        />
+                        <Text style={[s.playerName, s.playerWho]} numberOfLines={1}>{player.userName}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+          </View>
+          {/* The full width of the screen, so each score button is large enough to tap from arm's length. */}
+          <View style={s.panel} testID="card-draw-score-panel">
+            <Text style={s.pickTitle} testID="card-draw-score-title">
+              {performerName === null ? COPY.cardDrawHost.scoreNeedsPlayer : COPY.cardDrawHost.scoreTitle(performerName)}
+            </Text>
+            {/* Side by side on a tablet; one under another on a narrow screen, where five across would be too small. */}
+            <View style={scoresAcross ? s.scoreRow : s.scoreStack}>
+              {CARD_DRAW_PERFORMANCE_SCORES.map((points) => {
+                const color = cardDrawPerformanceScoreColor(points);
+                const label = COPY.cardDraw.performanceScoreLabels[points];
+                const off = busy || performerId === null;
+                return (
+                  <Pressable
+                    key={points}
+                    accessibilityRole="button"
+                    accessibilityLabel={COPY.cardDrawHost.scoreBtnLabel(points, label)}
+                    disabled={off}
+                    onPress={() => setPendingPoints(points)}
+                    testID={`card-draw-score-${points}`}
+                    style={[
+                      scoresAcross ? s.scoreBtn : s.scoreBtnWide,
+                      { borderColor: color, backgroundColor: `${color}1f`, opacity: off ? 0.4 : 1 },
+                    ]}
+                  >
+                    {points === 5
+                      ? <Ionicons name="trophy" size={18} color={color} />
+                      : scoresAcross ? <View style={s.scoreIconGap} /> : null}
+                    <Text style={[s.scoreNumber, scoresAcross ? null : s.scoreNumberWide, { color }]}>{points}</Text>
+                    <Text style={[s.scoreLabel, scoresAcross ? null : s.scoreLabelWide]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || performerId === null}
+              onPress={() => setPendingPoints(CARD_DRAW_PERFORMANCE_PASS)}
+              testID="card-draw-score-pass"
+              style={[s.passBtn, { opacity: busy || performerId === null ? 0.4 : 1 }]}
+            >
+              <Text style={s.passBtnText}>{COPY.cardDrawHost.passBtn}</Text>
+              <Text style={s.passBtnNote}>{COPY.cardDrawHost.passBtnNote}</Text>
+            </Pressable>
+          </View>
+        </View>
+      );
+      break;
+
     case 'revealed':
       body = (
         <View style={[s.columns, wide ? s.row : null]}>
           {prompt}
           <View style={[s.side, wide ? { flex: 1.4 } : null]}>
             {prediction && <CardDrawPredictionSummary prediction={prediction} />}
+            {/* A dare or story card: who drew it and what the host gave, large enough to read across the room. */}
+            {performance && performance.points !== null && (
+              <View
+                style={[s.awardBanner, {
+                  borderColor: cardDrawPerformanceScoreColor(performance.points),
+                  backgroundColor: `${cardDrawPerformanceScoreColor(performance.points)}1a`,
+                }]}
+                accessibilityLiveRegion="polite"
+                testID="card-draw-award-banner"
+              >
+                <Text style={s.awardBannerName}>
+                  {COPY.cardDrawHost.awardedTitle(performance.performerName ?? COPY.cardDrawHost.performedTag)}
+                </Text>
+                <Text style={[s.awardBannerNumber, { color: cardDrawPerformanceScoreColor(performance.points) }]}>
+                  {performance.points}
+                </Text>
+                <Text style={s.awardBannerLabel}>
+                  {COPY.cardDraw.performancePoints(performance.points)} · {awardName(performance.points)}
+                </Text>
+              </View>
+            )}
             <View style={s.panel} testID="card-draw-board">
               <Text style={s.heading}>{COPY.cardDrawHost.boardTitle}</Text>
               <View style={s.boardHead}>
@@ -348,7 +507,13 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
                 <Text style={[s.boardHeadText, s.colTotal]}>{COPY.cardDrawHost.colTotal}</Text>
               </View>
               {(screen.board ?? []).map((row) => {
-                const shown = describeCardDrawAnswer(row.answer, round?.question?.questionType);
+                const shown = describeCardDrawAnswer(row.answer);
+                // On a dare or story card nobody sent anything: the line says who drew it.
+                const performed = performance
+                  ? (performance.performerUserId === row.userId
+                      ? COPY.cardDrawHost.performedTag
+                      : COPY.cardDrawHost.notPerformedMark)
+                  : null;
                 // The featured player's line shows both of their choices.
                 const both = prediction?.outcome?.kind === 'scored'
                   && prediction.featuredUserId === row.userId
@@ -362,10 +527,8 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
                   <View key={row.userId} style={s.boardRow}>
                     <Text style={[s.boardRank, s.colRank]}>{row.rank}</Text>
                     <Text style={[s.boardName, s.colPlayer]}>{row.userName}</Text>
-                    <Text style={[s.boardAnswer, s.colAnswer, shown.kind === 'none' ? { color: '#66728a' } : null]}>
-                      {both ?? (shown.kind === 'list'
-                        ? shown.items.join(' → ')
-                        : shown.kind === 'text' ? shown.text : COPY.cardDrawHost.noAnswer)}
+                    <Text style={[s.boardAnswer, s.colAnswer, performed === null && shown.kind === 'none' ? { color: '#66728a' } : null]}>
+                      {performed ?? both ?? (shown.kind === 'text' ? shown.text : COPY.cardDrawHost.noAnswer)}
                     </Text>
                     <Text style={[s.boardPoints, s.colCard, { color: row.points > 0 ? '#35d07f' : '#66728a' }]}>
                       {COPY.cardDrawHost.pointChange(row.points)}
@@ -374,7 +537,7 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
                   </View>
                 );
               })}
-              {!prediction && <Text style={s.note}>{COPY.cardDrawHost.keyNote}</Text>}
+              {!prediction && !performance && <Text style={s.note}>{COPY.cardDrawHost.keyNote}</Text>}
             </View>
             {primary(
               COPY.cardDrawHost.drawNextBtn,
@@ -422,6 +585,52 @@ export function CardDrawHostScreen({ game, onBack, onFinished }: Props) {
 
         {body}
       </ScrollView>
+
+      {/* The award the host is about to save: who and how much, shown before anything is saved. */}
+      {pendingPoints !== null && performerName !== null && (
+        <View style={s.overlay}>
+          <View style={[s.dialog, s.awardDialog]} accessibilityViewIsModal accessibilityRole="alert" testID="card-draw-award-confirm">
+            <Text style={s.awardDialogTitle}>{COPY.cardDrawHost.confirmTitle}</Text>
+            <Text style={s.awardDialogPlayer} testID="card-draw-award-confirm-player">{performerName}</Text>
+            <View
+              style={[s.awardDialogScore, {
+                borderColor: cardDrawPerformanceScoreColor(pendingPoints),
+                backgroundColor: `${cardDrawPerformanceScoreColor(pendingPoints)}1f`,
+              }]}
+              testID="card-draw-award-confirm-score"
+            >
+              <Text style={[s.awardBannerNumber, { color: cardDrawPerformanceScoreColor(pendingPoints) }]}>
+                {pendingPoints}
+              </Text>
+              <Text style={s.awardBannerLabel}>
+                {COPY.cardDraw.performancePoints(pendingPoints)} · {awardName(pendingPoints)}
+              </Text>
+            </View>
+            <View style={s.dialogBtns}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => setPendingPoints(null)}
+                testID="card-draw-award-change"
+                style={[s.dialogCancel, { opacity: busy ? 0.5 : 1 }]}
+              >
+                <Text style={s.dialogCancelText}>{COPY.cardDrawHost.confirmChangeBtn}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={saveAward}
+                testID="card-draw-award-save"
+                style={[s.dialogConfirm, { opacity: busy ? 0.5 : 1 }]}
+              >
+                <Text style={s.dialogConfirmText}>
+                  {busy ? COPY.cardDrawHost.confirmSaving : COPY.cardDrawHost.confirmSaveBtn}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      )}
 
       {asking && (
         <View style={s.overlay}>
@@ -521,6 +730,51 @@ const s = StyleSheet.create({
   standingPoints: { fontSize: 16, fontWeight: '700', color: '#ffe500', fontVariant: ['tabular-nums'] },
   primaryBtn: { borderRadius: 16, paddingHorizontal: 24, paddingVertical: 16, alignItems: 'center', backgroundColor: '#ff0080' },
   primaryBtnText: { fontSize: 18, fontWeight: '800', letterSpacing: 1.2, textTransform: 'uppercase', color: '#ffffff' },
+  pickTitle: { fontSize: 24, fontWeight: '900', color: '#eef2f8' },
+  pickRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, borderWidth: 2,
+    paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#0a1019', borderColor: '#1b2740',
+  },
+  pickRowOn: { borderColor: '#ffe500', backgroundColor: 'rgba(255,229,0,.1)' },
+  pickList: { gap: 12 },
+  pickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  pickRowHalf: { flexBasis: '45%', flexGrow: 1, maxWidth: '49%' },
+  scoreRow: { flexDirection: 'row', gap: 12 },
+  scoreStack: { gap: 8 },
+  scoreBtnWide: {
+    minHeight: 72, borderRadius: 16, borderWidth: 2, paddingHorizontal: 20, paddingVertical: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 16,
+  },
+  scoreNumberWide: { fontSize: 44, lineHeight: 48 },
+  scoreLabelWide: { fontSize: 14, lineHeight: 18, textAlign: 'left', flexShrink: 1 },
+  scoreBtn: {
+    flex: 1, minHeight: 148, borderRadius: 16, borderWidth: 2, paddingHorizontal: 2, paddingVertical: 14,
+    alignItems: 'center', justifyContent: 'center', gap: 6,
+  },
+  scoreIconGap: { height: 18 },
+  scoreNumber: { fontSize: 56, lineHeight: 60, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  scoreLabel: {
+    fontSize: 13, lineHeight: 16, fontWeight: '800', letterSpacing: 0.4, textTransform: 'uppercase',
+    textAlign: 'center', color: '#eef2f8',
+  },
+  passBtn: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 8, borderRadius: 16, borderWidth: 2,
+    borderStyle: 'dashed', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#0a1019', borderColor: '#33415c',
+  },
+  passBtnText: { fontSize: 18, fontWeight: '800', letterSpacing: 1.2, textTransform: 'uppercase', color: '#eef2f8' },
+  passBtnNote: { fontSize: 14, fontWeight: '600', color: '#9aa6bc' },
+  awardBanner: { borderRadius: 16, borderWidth: 2, padding: 24, alignItems: 'center', gap: 6 },
+  awardBannerName: { fontSize: 24, fontWeight: '800', textAlign: 'center', color: '#eef2f8' },
+  awardBannerNumber: { fontSize: 72, lineHeight: 76, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  awardBannerLabel: {
+    fontSize: 16, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase', textAlign: 'center', color: '#eef2f8',
+  },
+  awardDialog: { alignItems: 'stretch', gap: 16 },
+  awardDialogTitle: {
+    fontSize: 13, fontWeight: '700', letterSpacing: 2, textTransform: 'uppercase', textAlign: 'center', color: '#9aa6bc',
+  },
+  awardDialogPlayer: { fontSize: 30, fontWeight: '900', textAlign: 'center', color: '#eef2f8' },
+  awardDialogScore: { borderRadius: 16, borderWidth: 2, paddingHorizontal: 16, paddingVertical: 20, alignItems: 'center', gap: 6 },
   boardHead: { flexDirection: 'row', gap: 10, paddingBottom: 6 },
   boardHeadText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', color: '#66728a' },
   boardRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#1b2740' },

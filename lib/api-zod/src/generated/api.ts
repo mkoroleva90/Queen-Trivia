@@ -406,7 +406,7 @@ export const ListGameQuestionsResponseItem = zod.object({
   "id": zod.number(),
   "gameId": zod.number(),
   "questionText": zod.string(),
-  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction']),
+  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction', 'dare', 'story']),
   "correctAnswer": zod.string().optional(),
   "options": zod.record(zod.string(), zod.unknown()).nullable(),
   "imageUrl": zod.string().nullable(),
@@ -437,7 +437,7 @@ export const createQuestionBodyFactCheckUrlRegExp = new RegExp('^https?://[^/\\s
 
 export const CreateQuestionBody = zod.object({
   "questionText": zod.string().min(1),
-  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction']),
+  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction', 'dare', 'story']),
   "correctAnswer": zod.string(),
   "options": zod.record(zod.string(), zod.unknown()).nullish(),
   "imageUrl": zod.string().nullish(),
@@ -453,7 +453,7 @@ export const CreateQuestionResponse = zod.object({
   "id": zod.number(),
   "gameId": zod.number(),
   "questionText": zod.string(),
-  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction']),
+  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction', 'dare', 'story']),
   "correctAnswer": zod.string().optional(),
   "options": zod.record(zod.string(), zod.unknown()).nullable(),
   "imageUrl": zod.string().nullable(),
@@ -483,7 +483,7 @@ export const updateQuestionBodyFactCheckUrlRegExp = new RegExp('^https?://[^/\\s
 
 export const UpdateQuestionBody = zod.object({
   "questionText": zod.string().min(1).optional(),
-  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction']).optional(),
+  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction', 'dare', 'story']).optional(),
   "correctAnswer": zod.string().optional(),
   "options": zod.record(zod.string(), zod.unknown()).nullish(),
   "imageUrl": zod.string().nullish(),
@@ -498,7 +498,7 @@ export const UpdateQuestionResponse = zod.object({
   "id": zod.number(),
   "gameId": zod.number(),
   "questionText": zod.string(),
-  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction']),
+  "questionType": zod.enum(['multiple_choice', 'write_in', 'matching', 'image_recognition', 'true_false', 'multi_select', 'ordering', 'slider', 'image_hotspot', 'short_response', 'prediction', 'dare', 'story']),
   "correctAnswer": zod.string().optional(),
   "options": zod.record(zod.string(), zod.unknown()).nullable(),
   "imageUrl": zod.string().nullable(),

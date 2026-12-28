@@ -1,12 +1,13 @@
-import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { COPY } from "@workspace/copy";
 import {
   CARD_DRAW_IMPORT_FORMATS,
   CARD_DRAW_IMPORT_LIMITS,
+  cardDrawImportCorrectChoice,
   cardDrawImportNumberLabel,
   cardDrawImportProblemInfo,
   editCardDrawImportRow,
-  moveCardDrawImportChoice,
+  isCardDrawImportMultipleChoice,
   parseCardDrawImportNumber,
   removeCardDrawImportChoice,
   type CardDrawImportProblem,
@@ -28,8 +29,11 @@ const iconBtn =
   "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#2b3446] text-[#c5ccda] transition hover:border-[#445067] disabled:opacity-30";
 
 /**
- * One card of an import preview: its number, what it becomes, and the answer
- * the host gives it. Nothing here fills in an answer. The mobile twin is
+ * One card of an import preview: its number, which of the four types it is
+ * (trivia, dare, predict or story), its wording and, for trivia, its answer.
+ * A trivia card with choices is multiple choice; with none it is a fill-in.
+ * The answer shown is the one read from the file's Accepted answer column,
+ * and the host can change it. The mobile twin is
  * artifacts/mobile/components/admin/CardDrawImportRowEditor.tsx.
  */
 export function CardDrawImportRowEditor({ row, problems, template, onChange }: Props) {
@@ -40,9 +44,13 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
   const setChoice = (index: number, text: string) =>
     edit({ choices: row.choices.map((choice, position) => (position === index ? text : choice)) });
 
-  const listed = row.format === "multiple_choice" || row.format === "prediction" || row.format === "ordering";
-  const ordering = row.format === "ordering";
-  const flagged = row.sourceKind !== "standard";
+  const trivia = row.format === "trivia";
+  const multipleChoice = isCardDrawImportMultipleChoice(row);
+  // A trivia card can always be given choices; a predict card always has them.
+  const listed = trivia || row.format === "predict";
+  const performed = row.format === "dare" || row.format === "story" ? row.format : null;
+  // Which choice the accepted answer names, if any.
+  const correctChoice = multipleChoice ? cardDrawImportCorrectChoice(row.choices, row.acceptedAnswer) : null;
 
   return (
     <li
@@ -77,28 +85,6 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
         </span>
       </div>
 
-      {flagged && (
-        <div className="space-y-2 rounded-xl border border-[#ffde17]/40 bg-[#ffde17]/10 p-3" data-testid="card-draw-import-flag">
-          <p className="text-sm text-[#ffde17]">{copy.flags[row.sourceKind as "truth_or_dare" | "story_or_dare" | "essay"]}</p>
-          {row.sourceKind !== "essay" && row.alternate !== "" && (
-            <button
-              type="button"
-              onClick={() => edit({ format: "volunteer_scene", scene: row.alternate })}
-              className="rounded-lg border border-[#ffde17]/60 px-3 py-1.5 text-sm font-semibold text-[#ffde17] transition hover:brightness-110"
-            >
-              {copy.useSceneBtn}
-            </button>
-          )}
-        </div>
-      )}
-
-      {row.alternate !== "" && (
-        <div>
-          <p className={label}>{copy.alternateLabel}</p>
-          <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[#c5ccda]">{row.alternate}</p>
-        </div>
-      )}
-
       <div>
         <p className={label}>{copy.formatLabel}</p>
         <div className="mt-1.5 flex flex-wrap gap-2" role="radiogroup" aria-label={copy.formatLabel}>
@@ -110,9 +96,7 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
                 type="button"
                 role="radio"
                 aria-checked={chosen}
-                onClick={() => edit(format === "volunteer_scene" && row.scene.trim() === ""
-                  ? { format, scene: row.alternate }
-                  : { format })}
+                onClick={() => edit({ format })}
                 className={`rounded-full border-[1.5px] px-3 py-1.5 text-sm font-semibold transition ${
                   chosen ? "border-[#f5138c] bg-[#f5138c]/15 text-white" : "border-[#2b3446] text-[#c5ccda] hover:border-[#445067]"
                 }`}
@@ -124,13 +108,13 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
         </div>
       </div>
 
-      {row.format !== null && row.format !== "volunteer_scene" && (
+      {row.format !== null && (
         <label className="block">
-          <span className={label}>{copy.promptLabel}</span>
+          <span className={label}>{copy.promptLabels[row.format]}</span>
           <textarea
             rows={3}
             value={row.prompt}
-            aria-label={copy.promptLabel}
+            aria-label={copy.promptLabels[row.format]}
             maxLength={CARD_DRAW_IMPORT_LIMITS.maxPromptLength * 2}
             onChange={(event) => edit({ prompt: event.target.value })}
             className={`${field} mt-1.5 resize-y`}
@@ -140,52 +124,31 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
 
       {listed && (
         <div>
-          <p className={label}>{ordering ? copy.itemsLabel : copy.choicesLabel}</p>
+          <p className={label}>{copy.choicesLabel}</p>
           <ul className="mt-1.5 space-y-2">
             {row.choices.map((choice, index) => (
               <li key={index} className="flex items-center gap-2">
-                {row.format === "multiple_choice" && (
+                {trivia && (
                   <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#c5ccda]">
                     <input
                       type="radio"
                       name={`correct-${row.id}`}
-                      checked={row.correctChoice === index}
+                      checked={correctChoice === index}
+                      disabled={choice.trim() === ""}
                       aria-label={copy.markCorrectLabel(index + 1)}
-                      onChange={() => edit({ correctChoice: index })}
+                      onChange={() => edit({ acceptedAnswer: choice })}
                       className="h-4 w-4 accent-[#19d2ed]"
                     />
-                    {row.correctChoice === index && <span className="text-[#19d2ed]">{copy.correctTag}</span>}
+                    {correctChoice === index && <span className="text-[#19d2ed]">{copy.correctTag}</span>}
                   </label>
                 )}
                 <input
                   type="text"
                   value={choice}
-                  aria-label={ordering ? copy.itemLabel(index + 1) : copy.choiceLabel(index + 1)}
+                  aria-label={copy.choiceLabel(index + 1)}
                   onChange={(event) => setChoice(index, event.target.value)}
                   className={field}
                 />
-                {ordering && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={index === 0}
-                      aria-label={copy.moveUpLabel(index + 1)}
-                      onClick={() => onChange(moveCardDrawImportChoice(row, index, -1))}
-                      className={iconBtn}
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={index === row.choices.length - 1}
-                      aria-label={copy.moveDownLabel(index + 1)}
-                      onClick={() => onChange(moveCardDrawImportChoice(row, index, 1))}
-                      className={iconBtn}
-                    >
-                      <ArrowDown className="h-4 w-4" />
-                    </button>
-                  </>
-                )}
                 <button
                   type="button"
                   aria-label={copy.removeLabel(index + 1)}
@@ -204,25 +167,25 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
               className="mt-2 flex items-center gap-1.5 rounded-lg border border-[#2b3446] px-3 py-1.5 text-sm font-semibold text-[#c5ccda] transition hover:border-[#445067]"
             >
               <Plus className="h-4 w-4" />
-              {ordering ? copy.addItem : copy.addChoice}
+              {copy.addChoice}
             </button>
           )}
-          {ordering && (
-            <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm font-semibold text-white">
-              <input
-                type="checkbox"
-                checked={row.orderConfirmed}
-                onChange={(event) => edit({ orderConfirmed: event.target.checked })}
-                className="h-4 w-4 accent-[#19d2ed]"
-              />
-              {copy.orderConfirmLabel}
-            </label>
+          {row.format === "predict" && <p className="mt-2 text-sm text-[#9aa6bc]">{copy.predictionNote}</p>}
+          {trivia && (
+            <p className="mt-2 text-sm text-[#9aa6bc]" data-testid="card-draw-import-trivia-note">
+              {multipleChoice ? copy.triviaChoiceNote : copy.triviaFillInNote}
+            </p>
           )}
-          {row.format === "prediction" && <p className="mt-2 text-sm text-[#9aa6bc]">{copy.predictionNote}</p>}
         </div>
       )}
 
-      {row.format === "write_in" && (
+      {performed && (
+        <p className="text-sm text-[#9aa6bc]" data-testid="card-draw-import-performance-note">
+          {copy.performanceNotes[performed]}
+        </p>
+      )}
+
+      {trivia && (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <label className="block">
             <span className={label}>{copy.acceptedLabel}</span>
@@ -234,31 +197,21 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
               className={`${field} mt-1.5`}
             />
           </label>
-          <label className="block">
-            <span className={label}>{copy.aliasesLabel}</span>
-            <input
-              type="text"
-              value={row.aliasesText}
-              aria-label={copy.aliasesLabel}
-              onChange={(event) => edit({ aliasesText: event.target.value })}
-              className={`${field} mt-1.5`}
-            />
-            <span className="mt-1 block text-xs text-[#66728a]">{copy.aliasesHelp}</span>
-          </label>
+          {/* Other spellings only count on a fill-in card. */}
+          {!multipleChoice && (
+            <label className="block">
+              <span className={label}>{copy.aliasesLabel}</span>
+              <input
+                type="text"
+                value={row.aliasesText}
+                aria-label={copy.aliasesLabel}
+                onChange={(event) => edit({ aliasesText: event.target.value })}
+                className={`${field} mt-1.5`}
+              />
+              <span className="mt-1 block text-xs text-[#66728a]">{copy.aliasesHelp}</span>
+            </label>
+          )}
         </div>
-      )}
-
-      {row.format === "volunteer_scene" && (
-        <label className="block">
-          <span className={label}>{copy.sceneLabel}</span>
-          <textarea
-            rows={3}
-            value={row.scene}
-            aria-label={copy.sceneLabel}
-            onChange={(event) => edit({ scene: event.target.value })}
-            className={`${field} mt-1.5 resize-y`}
-          />
-        </label>
       )}
 
       {problems.length > 0 && (

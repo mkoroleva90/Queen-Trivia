@@ -26,6 +26,7 @@ import { API_BASE_URL } from '@/lib/apiBase';
 import { getItem } from '@/lib/storage';
 import { ADMIN_TOKEN_KEY } from '@/context/AdminAuthContext';
 import { COPY, buildShareText } from '@workspace/copy';
+import { isCardDrawPerformanceType } from '@workspace/card-draw-setup';
 import { ReportModal } from '@/components/ReportModal';
 
 const RANK_COLORS = ['#ff0080', '#00ddff', '#8b5cf6', '#22c55e', '#f97316'];
@@ -42,7 +43,7 @@ type Participant = {
 };
 
 type GameResults = {
-  game: { id: number; topic: string; difficulty: string; questionCount: number; status: string };
+  game: { id: number; topic: string; difficulty: string; questionCount: number; status: string; playMode?: string };
   participants: Participant[];
   totalQuestions: number;
 };
@@ -391,6 +392,9 @@ export default function ResultsScreen() {
                   const statusIcon = { correct: 'checkmark-circle', partial: 'remove-circle', wrong: 'close-circle', unanswered: null, skipped: null }[status];
                   const statusColor = { correct: '#35d07f', partial: '#ff0080', wrong: '#ff0080', unanswered: '#6b7387', skipped: '#6b7387' }[status];
                   const correctAnswer = myAns?.correctAnswer ?? q.correctAnswer;
+                  // A dare or story card: one player drew it and the host gave them 0 to 5 points.
+                  const performance = isCardDrawPerformanceType(q.questionType);
+                  const stat = statsMap.get(q.id);
 
                   return (
                     <View key={q.id} style={[styles.qCard, { borderLeftColor: statusColor }]}>
@@ -410,18 +414,27 @@ export default function ResultsScreen() {
                       {/* ── Question meta: type · points · % got it right ── */}
                       <Text style={[styles.qMeta, { color: colors.mutedForeground }]}>
                         {QUESTION_TYPE_LABELS[q.questionType] ?? q.questionType} · {q.points} pts
-                        {(() => {
-                          const stat = statsMap.get(q.id);
-                          return stat && stat.percentCorrect !== null && stat.totalAnswered > 0
-                            ? COPY.results.gotItRightSuffix(stat.percentCorrect)
-                            : '';
-                        })()}
+                        {stat && stat.percentCorrect !== null && stat.totalAnswered > 0 && !performance
+                          ? COPY.results.gotItRightSuffix(stat.percentCorrect)
+                          : ''}
                       </Text>
+
+                      {/* ── A dare or story card this player drew: what the host gave ── */}
+                      {myAns && performance && (
+                        <Text style={[styles.qUnanswered, { color: colors.mutedForeground }]} testID="results-performed-points">
+                          {myAns.pointsEarned > 0
+                            ? COPY.results.cardPerformedPoints(
+                                myAns.pointsEarned,
+                                COPY.cardDraw.performanceScoreLabels[myAns.pointsEarned] ?? '',
+                              )
+                            : COPY.results.cardPerformedNoPoint}
+                        </Text>
+                      )}
 
                       {/* ── Answer detail — only for missed / unanswered ── */}
                       {missed && (
                         <View style={styles.qAnswerDetail}>
-                          {myAns && status !== 'skipped' && (
+                          {myAns && status !== 'skipped' && !performance && (
                             <View style={styles.qAnswerRow}>
                               <Text style={[styles.qAnswerLabel, { color: 'rgba(248,113,113,.7)' }]}>{COPY.results.yourAnswer}</Text>
                               <Text style={[styles.qAnswerValue, { color: 'rgba(248,113,113,.55)', textDecorationLine: 'line-through' }]}>
@@ -439,7 +452,10 @@ export default function ResultsScreen() {
                           )}
                           {status === 'unanswered' && (
                             <Text style={[styles.qUnanswered, { color: colors.mutedForeground }]}>
-                              {COPY.results.unanswered}
+                              {results?.game.playMode !== 'card_draw' ? COPY.results.unanswered
+                                // A dare or story card this player did not draw.
+                                : performance ? COPY.results.cardPerformedByOther
+                                  : COPY.results.cardNotScored}
                             </Text>
                           )}
                           {status === 'skipped' && (

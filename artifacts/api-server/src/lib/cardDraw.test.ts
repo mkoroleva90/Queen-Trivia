@@ -10,9 +10,13 @@ import {
     CARD_DRAW_MAX_CARDS,
     CARD_DRAW_WRITE_IN_MAX_LENGTH,
     cardDrawAvailability,
+    CARD_DRAW_QUESTION_TYPES,
     checkCardDrawAnswer,
     checkCardDrawDeck,
     isCardDrawAnswerCorrect,
+    isCardDrawPerformance,
+    isCardDrawPerformanceType,
+    isCardDrawQuestionType,
     isPlayableCardDrawQuestion,
     rankCardDrawStandings,
     scoreCardDrawPrediction,
@@ -30,15 +34,20 @@ const ordering = {
 const writeIn = { questionType: "write_in", options: { alternateAnswers: ["Dessa Plumtree"] } };
 
 describe("isPlayableCardDrawQuestion", () => {
-    it("accepts the three card types with the options they need", () => {
+    it("accepts the trivia card types with the options they need", () => {
         assert.equal(isPlayableCardDrawQuestion(multipleChoice), true);
-        assert.equal(isPlayableCardDrawQuestion(ordering), true);
         assert.equal(isPlayableCardDrawQuestion(writeIn), true);
         assert.equal(isPlayableCardDrawQuestion({ questionType: "write_in", options: null }), true);
     });
 
+    it("no longer accepts an ordering card", () => {
+        assert.equal(isPlayableCardDrawQuestion(ordering), false);
+        assert.equal(isCardDrawQuestionType("ordering"), false);
+        assert.deepEqual([...CARD_DRAW_QUESTION_TYPES], ["multiple_choice", "write_in", "prediction", "dare", "story"]);
+    });
+
     it("refuses other question types", () => {
-        for (const questionType of ["true_false", "short_response", "matching", "slider", "multi_select"]) {
+        for (const questionType of ["true_false", "short_response", "matching", "slider", "multi_select", "ordering"]) {
             assert.equal(isPlayableCardDrawQuestion({ questionType, options: null }), false, questionType);
         }
     });
@@ -47,8 +56,6 @@ describe("isPlayableCardDrawQuestion", () => {
         assert.equal(isPlayableCardDrawQuestion({ questionType: "multiple_choice", options: null }), false);
         assert.equal(isPlayableCardDrawQuestion({ questionType: "multiple_choice", options: { choices: ["Only one"] } }), false);
         assert.equal(isPlayableCardDrawQuestion({ questionType: "multiple_choice", options: { choices: ["Same", "Same"] } }), false);
-        assert.equal(isPlayableCardDrawQuestion({ questionType: "ordering", options: { items: ["One", ""] } }), false);
-        assert.equal(isPlayableCardDrawQuestion({ questionType: "ordering", options: {} }), false);
     });
 });
 
@@ -64,17 +71,8 @@ describe("checkCardDrawAnswer", () => {
         }
     });
 
-    it("accepts an ordering answer only when it lists every item once", () => {
-        assert.deepEqual(
-            checkCardDrawAnswer(ordering, "Emberwake | Frostlight|Petalfall"),
-            { ok: true, answer: "Emberwake|Frostlight|Petalfall" },
-        );
-        for (const answer of [
-            "Emberwake|Frostlight",
-            "Emberwake|Frostlight|Frostlight",
-            "Emberwake|Frostlight|Petalfall|Mossford",
-            "Emberwake|Frostlight|Elsewhere",
-        ]) {
+    it("refuses every answer to an ordering card, even the right sequence", () => {
+        for (const answer of ["Frostlight|Petalfall|Emberwake", "Emberwake | Frostlight|Petalfall", "Frostlight"]) {
             assert.deepEqual(checkCardDrawAnswer(ordering, answer), { ok: false, reason: "invalid" }, answer);
         }
     });
@@ -160,11 +158,8 @@ describe("isCardDrawAnswerCorrect", () => {
         assert.equal(await isCardDrawAnswerCorrect(baker, "Zanzibar Quellfeather"), false);
     });
 
-    it("needs the whole ordering sequence: one item out of place scores nothing", async () => {
-        assert.equal(await isCardDrawAnswerCorrect(festivals, "Frostlight|Petalfall|Emberwake|Duskmeet"), true);
-        // Two of four in the right place is still wrong.
-        assert.equal(await isCardDrawAnswerCorrect(festivals, "Frostlight|Petalfall|Duskmeet|Emberwake"), false);
-        assert.equal(await isCardDrawAnswerCorrect(festivals, "Petalfall|Frostlight|Emberwake|Duskmeet"), false);
+    it("never grades an ordering question: it is not a Card Draw card", async () => {
+        assert.equal(await isCardDrawAnswerCorrect(festivals, "Frostlight|Petalfall|Emberwake|Duskmeet"), false);
     });
 
     it("grades a multiple-choice answer as players saw it", async () => {
@@ -286,6 +281,43 @@ const score = (
     submissions,
 });
 const winners = (outcome: ReturnType<typeof score>) => [...outcome.winners].sort((a, b) => a - b);
+
+describe("dare and story cards", () => {
+    const dare = { questionType: "dare", questionText: "Hop on one foot while naming three fictional towns.", correctAnswer: "", options: null };
+    const story = { questionType: "story", questionText: "Tell a tall tale about the Lantern Regatta.", correctAnswer: "", options: null };
+
+    it("are the two performed types, and nothing else is", () => {
+        assert.equal(isCardDrawPerformanceType("dare"), true);
+        assert.equal(isCardDrawPerformanceType("story"), true);
+        for (const other of ["multiple_choice", "write_in", "prediction", "ordering", "short_response", "", null, 7]) {
+            assert.equal(isCardDrawPerformanceType(other), false, String(other));
+        }
+        assert.equal(isCardDrawPerformance(dare), true);
+        assert.equal(isCardDrawPerformance(story), true);
+        assert.equal(isCardDrawPerformance(multipleChoice), false);
+    });
+
+    it("are playable with nothing but their text", () => {
+        assert.equal(isPlayableCardDrawQuestion({ questionType: "dare", options: null }), true);
+        assert.equal(isPlayableCardDrawQuestion({ questionType: "story", options: null }), true);
+        assert.equal(isPlayableCardDrawQuestion({ questionType: "story", options: {} }), true);
+    });
+
+    it("take no answer from a phone, whatever is sent", () => {
+        for (const question of [dare, story]) {
+            for (const answer of ["Performed", "done", "1", ""]) {
+                assert.deepEqual(checkCardDrawAnswer(question, answer), { ok: false, reason: "invalid" }, answer);
+            }
+        }
+    });
+
+    it("are never graded from an answer: only the host's award scores them", async () => {
+        for (const question of [dare, story]) {
+            assert.equal(await isCardDrawAnswerCorrect(question, "Performed"), false);
+            assert.equal(await isCardDrawAnswerCorrect(question, ""), false);
+        }
+    });
+});
 
 describe("prediction cards", () => {
     it("are playable with two or more different choices and need no answer key", () => {

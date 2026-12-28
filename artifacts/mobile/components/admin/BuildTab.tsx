@@ -71,6 +71,7 @@ const TYPE_ICONS: Record<string, string> = {
   ordering: 'list', slider: 'options', image_recognition: 'image',
   image_hotspot: 'locate', matching: 'git-compare-outline',
   prediction: 'sparkles',
+  dare: 'flame', story: 'book',
 };
 
 const TYPE_LABELS: Record<string, string> = COPY.questionType;

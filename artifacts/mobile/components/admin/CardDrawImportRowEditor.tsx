@@ -5,10 +5,11 @@ import { COPY } from '@workspace/copy';
 import {
   CARD_DRAW_IMPORT_FORMATS,
   CARD_DRAW_IMPORT_LIMITS,
+  cardDrawImportCorrectChoice,
   cardDrawImportNumberLabel,
   cardDrawImportProblemInfo,
   editCardDrawImportRow,
-  moveCardDrawImportChoice,
+  isCardDrawImportMultipleChoice,
   parseCardDrawImportNumber,
   removeCardDrawImportChoice,
   type CardDrawImportProblem,
@@ -26,8 +27,11 @@ type Props = {
 };
 
 /**
- * One card of an import preview: its number, what it becomes, and the answer
- * the host gives it. Nothing here fills in an answer. The web twin is
+ * One card of an import preview: its number, which of the four types it is
+ * (trivia, dare, predict or story), its wording and, for trivia, its answer.
+ * A trivia card with choices is multiple choice; with none it is a fill-in.
+ * The answer shown is the one read from the file's Accepted answer column,
+ * and the host can change it. The web twin is
  * artifacts/trivia-game/src/components/admin/CardDrawImportRowEditor.tsx.
  */
 export function CardDrawImportRowEditor({ row, problems, template, onChange }: Props) {
@@ -38,9 +42,13 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
   const setChoice = (index: number, text: string) =>
     edit({ choices: row.choices.map((choice, position) => (position === index ? text : choice)) });
 
-  const listed = row.format === 'multiple_choice' || row.format === 'prediction' || row.format === 'ordering';
-  const ordering = row.format === 'ordering';
-  const flagged = row.sourceKind !== 'standard';
+  const trivia = row.format === 'trivia';
+  const multipleChoice = isCardDrawImportMultipleChoice(row);
+  // A trivia card can always be given choices; a predict card always has them.
+  const listed = trivia || row.format === 'predict';
+  const performed = row.format === 'dare' || row.format === 'story' ? row.format : null;
+  // Which choice the accepted answer names, if any.
+  const correctChoice = multipleChoice ? cardDrawImportCorrectChoice(row.choices, row.acceptedAnswer) : null;
   const tag = row.cardNumber === null ? 'none' : String(row.cardNumber);
 
   return (
@@ -70,28 +78,6 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
         </View>
       </View>
 
-      {flagged && (
-        <View style={s.flag} testID={`card-draw-import-flag-${tag}`}>
-          <Text style={s.flagText}>{copy.flags[row.sourceKind as 'truth_or_dare' | 'story_or_dare' | 'essay']}</Text>
-          {row.sourceKind !== 'essay' && row.alternate !== '' && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => edit({ format: 'volunteer_scene', scene: row.alternate })}
-              style={s.flagBtn}
-            >
-              <Text style={s.flagBtnText}>{copy.useSceneBtn}</Text>
-            </Pressable>
-          )}
-        </View>
-      )}
-
-      {row.alternate !== '' && (
-        <View>
-          <Text style={s.label}>{copy.alternateLabel}</Text>
-          <Text style={s.alternate}>{row.alternate}</Text>
-        </View>
-      )}
-
       <View>
         <Text style={s.label}>{copy.formatLabel}</Text>
         <View style={s.chips} accessibilityRole="radiogroup" accessibilityLabel={copy.formatLabel}>
@@ -102,9 +88,7 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
                 key={format}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: chosen }}
-                onPress={() => edit(format === 'volunteer_scene' && row.scene.trim() === ''
-                  ? { format, scene: row.alternate }
-                  : { format })}
+                onPress={() => edit({ format })}
                 style={[s.chip, chosen && s.chipChosen]}
               >
                 <Text style={[s.chipText, chosen && s.chipTextChosen]}>{copy.formats[format]}</Text>
@@ -114,15 +98,15 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
         </View>
       </View>
 
-      {row.format !== null && row.format !== 'volunteer_scene' && (
+      {row.format !== null && (
         <View>
-          <Text style={s.label}>{copy.promptLabel}</Text>
+          <Text style={s.label}>{copy.promptLabels[row.format]}</Text>
           <TextInput
             value={row.prompt}
             onChangeText={(text) => edit({ prompt: text })}
             multiline
             maxLength={CARD_DRAW_IMPORT_LIMITS.maxPromptLength * 2}
-            accessibilityLabel={copy.promptLabel}
+            accessibilityLabel={copy.promptLabels[row.format]}
             style={[s.input, s.multiline]}
           />
         </View>
@@ -130,23 +114,24 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
 
       {listed && (
         <View>
-          <Text style={s.label}>{ordering ? copy.itemsLabel : copy.choicesLabel}</Text>
+          <Text style={s.label}>{copy.choicesLabel}</Text>
           <View style={s.list}>
             {row.choices.map((choice, index) => (
               <View key={index} style={s.listRow}>
-                {row.format === 'multiple_choice' && (
+                {trivia && (
                   <Pressable
                     accessibilityRole="radio"
-                    accessibilityState={{ checked: row.correctChoice === index }}
+                    accessibilityState={{ checked: correctChoice === index, disabled: choice.trim() === '' }}
                     accessibilityLabel={copy.markCorrectLabel(index + 1)}
-                    onPress={() => edit({ correctChoice: index })}
+                    disabled={choice.trim() === ''}
+                    onPress={() => edit({ acceptedAnswer: choice })}
                     hitSlop={8}
-                    style={s.mark}
+                    style={[s.mark, choice.trim() === '' && s.disabled]}
                   >
                     <Ionicons
-                      name={row.correctChoice === index ? 'radio-button-on' : 'radio-button-off'}
+                      name={correctChoice === index ? 'radio-button-on' : 'radio-button-off'}
                       size={22}
-                      color={row.correctChoice === index ? '#19d2ed' : '#66728a'}
+                      color={correctChoice === index ? '#19d2ed' : '#66728a'}
                     />
                   </Pressable>
                 )}
@@ -154,35 +139,13 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
                   <TextInput
                     value={choice}
                     onChangeText={(text) => setChoice(index, text)}
-                    accessibilityLabel={ordering ? copy.itemLabel(index + 1) : copy.choiceLabel(index + 1)}
+                    accessibilityLabel={copy.choiceLabel(index + 1)}
                     style={s.input}
                   />
-                  {row.format === 'multiple_choice' && row.correctChoice === index && (
+                  {trivia && correctChoice === index && (
                     <Text style={s.correctTag}>{copy.correctTag}</Text>
                   )}
                 </View>
-                {ordering && (
-                  <>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={copy.moveUpLabel(index + 1)}
-                      disabled={index === 0}
-                      onPress={() => onChange(moveCardDrawImportChoice(row, index, -1))}
-                      style={[s.iconBtn, index === 0 && s.disabled]}
-                    >
-                      <Ionicons name="arrow-up" size={16} color="#c5ccda" />
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={copy.moveDownLabel(index + 1)}
-                      disabled={index === row.choices.length - 1}
-                      onPress={() => onChange(moveCardDrawImportChoice(row, index, 1))}
-                      style={[s.iconBtn, index === row.choices.length - 1 && s.disabled]}
-                    >
-                      <Ionicons name="arrow-down" size={16} color="#c5ccda" />
-                    </Pressable>
-                  </>
-                )}
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={copy.removeLabel(index + 1)}
@@ -201,29 +164,25 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
               style={s.addBtn}
             >
               <Ionicons name="add" size={16} color="#c5ccda" />
-              <Text style={s.addBtnText}>{ordering ? copy.addItem : copy.addChoice}</Text>
+              <Text style={s.addBtnText}>{copy.addChoice}</Text>
             </Pressable>
           )}
-          {ordering && (
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: row.orderConfirmed }}
-              onPress={() => edit({ orderConfirmed: !row.orderConfirmed })}
-              style={s.confirmRow}
-            >
-              <Ionicons
-                name={row.orderConfirmed ? 'checkbox' : 'square-outline'}
-                size={22}
-                color={row.orderConfirmed ? '#19d2ed' : '#66728a'}
-              />
-              <Text style={s.confirmText}>{copy.orderConfirmLabel}</Text>
-            </Pressable>
+          {row.format === 'predict' && <Text style={s.note}>{copy.predictionNote}</Text>}
+          {trivia && (
+            <Text style={s.note} testID={`card-draw-import-trivia-note-${tag}`}>
+              {multipleChoice ? copy.triviaChoiceNote : copy.triviaFillInNote}
+            </Text>
           )}
-          {row.format === 'prediction' && <Text style={s.note}>{copy.predictionNote}</Text>}
         </View>
       )}
 
-      {row.format === 'write_in' && (
+      {performed && (
+        <Text style={s.note} testID={`card-draw-import-performance-note-${tag}`}>
+          {copy.performanceNotes[performed]}
+        </Text>
+      )}
+
+      {trivia && (
         <>
           <View>
             <Text style={s.label}>{copy.acceptedLabel}</Text>
@@ -234,30 +193,20 @@ export function CardDrawImportRowEditor({ row, problems, template, onChange }: P
               style={s.input}
             />
           </View>
-          <View>
-            <Text style={s.label}>{copy.aliasesLabel}</Text>
-            <TextInput
-              value={row.aliasesText}
-              onChangeText={(text) => edit({ aliasesText: text })}
-              accessibilityLabel={copy.aliasesLabel}
-              style={s.input}
-            />
-            <Text style={s.help}>{copy.aliasesHelp}</Text>
-          </View>
+          {/* Other spellings only count on a fill-in card. */}
+          {!multipleChoice && (
+            <View>
+              <Text style={s.label}>{copy.aliasesLabel}</Text>
+              <TextInput
+                value={row.aliasesText}
+                onChangeText={(text) => edit({ aliasesText: text })}
+                accessibilityLabel={copy.aliasesLabel}
+                style={s.input}
+              />
+              <Text style={s.help}>{copy.aliasesHelp}</Text>
+            </View>
+          )}
         </>
-      )}
-
-      {row.format === 'volunteer_scene' && (
-        <View>
-          <Text style={s.label}>{copy.sceneLabel}</Text>
-          <TextInput
-            value={row.scene}
-            onChangeText={(text) => edit({ scene: text })}
-            multiline
-            accessibilityLabel={copy.sceneLabel}
-            style={[s.input, s.multiline]}
-          />
-        </View>
       )}
 
       {problems.length > 0 && (
@@ -304,24 +253,6 @@ const s = StyleSheet.create({
   tagReady: { backgroundColor: 'rgba(25,210,237,0.15)' },
   tagNeeds: { backgroundColor: 'rgba(239,68,68,0.15)' },
   tagText: { fontSize: 12, fontFamily: 'Manrope_700Bold' },
-  flag: {
-    borderWidth: 1,
-    borderColor: 'rgba(255,222,23,0.4)',
-    backgroundColor: 'rgba(255,222,23,0.1)',
-    borderRadius: 12,
-    padding: 12,
-    gap: 8,
-  },
-  flagText: { fontSize: 14, lineHeight: 20, color: '#ffde17' },
-  flagBtn: {
-    alignSelf: 'flex-start',
-    borderWidth: 1,
-    borderColor: 'rgba(255,222,23,0.6)',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  flagBtnText: { fontSize: 14, fontFamily: 'Manrope_600SemiBold', color: '#ffde17' },
   label: {
     fontSize: 12,
     fontFamily: 'Manrope_700Bold',
@@ -330,7 +261,6 @@ const s = StyleSheet.create({
     color: '#9aa6bc',
     marginBottom: 6,
   },
-  alternate: { fontSize: 14, lineHeight: 20, color: '#c5ccda' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     borderWidth: 1.5,
@@ -381,8 +311,6 @@ const s = StyleSheet.create({
     marginTop: 8,
   },
   addBtnText: { fontSize: 14, fontFamily: 'Manrope_600SemiBold', color: '#c5ccda' },
-  confirmRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
-  confirmText: { flex: 1, fontSize: 14, fontFamily: 'Manrope_600SemiBold', color: '#ffffff' },
   note: { fontSize: 13, lineHeight: 18, color: '#9aa6bc', marginTop: 8 },
   help: { fontSize: 12, color: '#66728a', marginTop: 4 },
   problems: { gap: 4 },

@@ -17,6 +17,9 @@ import {
   joinQr,
   joinSiteLabel,
   numberInOrder,
+  CARD_DRAW_CARD_TYPES,
+  isCardDrawPerformanceType,
+  questionTypesOffered,
 } from "./index.ts";
 
 const LIMITS = { maxCards: 18, maxCardNumber: 99 };
@@ -205,5 +208,45 @@ describe("card draw setup — card numbers", () => {
     assert.equal(isDeckChanged([saved[0]!], saved), true);
     assert.equal(isDeckChanged([{ cardNumber: 2, questionId: 102 }, { cardNumber: 7, questionId: 101 }], saved), true);
     assert.equal(isDeckChanged([], []), false);
+  });
+});
+
+describe("the question types an editor offers", () => {
+  // Every type the editors know, in the order they list them.
+  const ALL = [
+    "multiple_choice", "true_false", "write_in", "numerical", "ordering",
+    "short_response", "essay", "prediction", "dare", "story",
+  ] as const;
+
+  it("a Card Draw game offers only what a card can be: trivia two ways, predict, dare and story", () => {
+    assert.deepEqual(
+      questionTypesOffered(ALL, true, "multiple_choice"),
+      ["multiple_choice", "write_in", "prediction", "dare", "story"],
+    );
+    assert.deepEqual([...CARD_DRAW_CARD_TYPES].sort(), questionTypesOffered(ALL, true, "write_in").sort());
+  });
+
+  it("a regular quiz keeps every type it had, and never offers predict, dare or story", () => {
+    assert.deepEqual(
+      questionTypesOffered(ALL, false, "multiple_choice"),
+      ["multiple_choice", "true_false", "write_in", "numerical", "ordering", "short_response", "essay"],
+    );
+  });
+
+  it("keeps the type a question already has on show, in its usual place", () => {
+    assert.deepEqual(
+      questionTypesOffered(ALL, true, "ordering"),
+      ["multiple_choice", "write_in", "ordering", "prediction", "dare", "story"],
+    );
+    assert.deepEqual(questionTypesOffered(ALL, false, "dare").includes("dare"), true);
+    assert.deepEqual(questionTypesOffered(ALL, false, "dare").includes("story"), false);
+  });
+
+  it("knows a dare and a story as the cards performed at the table", () => {
+    assert.equal(isCardDrawPerformanceType("dare"), true);
+    assert.equal(isCardDrawPerformanceType("story"), true);
+    for (const type of ["multiple_choice", "write_in", "prediction", "ordering", "", "Dare"]) {
+      assert.equal(isCardDrawPerformanceType(type), false, type);
+    }
   });
 });
