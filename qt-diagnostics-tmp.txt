@@ -1,0 +1,118 @@
+== 1 ==
+
+$ git status --short | head -20
+exit=0
+
+$ git log --oneline -3
+5ab7dfd Remove temporary diagnostics file
+084dcdc Add diagnostic output file
+20b115f Merge branch 'main' of https://github.replit.internal/mkoroleva90/Queen-Trivia
+exit=0
+== 2 ==
+
+$ git pull --no-rebase subrepl-02wr5itf main
+github.replit.internal ✅ is Replit's secure GitHub proxy
+From https://github.replit.internal/mkoroleva90/Queen-Trivia
+ * branch            main       -> FETCH_HEAD
+   585c844..533cbde  main       -> subrepl-02wr5itf/main
+Merge made by the 'ort' strategy.
+ artifacts/api-server/src/lib/cardDraw.test.ts | 18 +++++++++
+ artifacts/api-server/src/lib/grading.test.ts  | 53 ++++++++++++++++++++++++++
+ artifacts/api-server/src/lib/grading.ts       | 54 +++++++++++++++++++++++++++
+ 3 files changed, 125 insertions(+)
+exit=0
+== 3 ==
+
+$ git log --oneline -3
+1c880bb Merge branch 'main' of https://github.replit.internal/mkoroleva90/Queen-Trivia
+533cbde Grade multiple choice by the choice picked, not by text that looks alike
+5ab7dfd Remove temporary diagnostics file
+exit=0
+
+$ git merge-base --is-ancestor 533cbde HEAD; echo ancestor_exit=$?
+ancestor_exit=0
+exit=0
+== 4 ==
+
+$ pnpm install --frozen-lockfile
+│   Run "pnpm approve-builds" to pick which dependencies should be allowed     │
+│   to run scripts.                                                            │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Done in 4.6s using pnpm v10.34.7
+exit=0
+== 5 ==
+
+$ pnpm run typecheck
+
+> workspace@0.0.0 typecheck:libs /home/runner/workspace
+> tsc --build
+
+Scope: 5 of 16 workspace projects
+artifacts/api-server typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/mobile typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/mockup-sandbox typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/trivia-game typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/mockup-sandbox typecheck: Done
+scripts typecheck$ tsc -p tsconfig.json --noEmit
+artifacts/trivia-game typecheck: Done
+scripts typecheck: Done
+artifacts/api-server typecheck: Done
+artifacts/mobile typecheck: Done
+exit=0
+== 6 ==
+
+$ pnpm --filter @workspace/api-server run build
+  dist/pino-file.mjs             142.1kb
+  dist/pino-pretty.mjs           114.4kb
+  dist/thread-stream-worker.mjs    7.3kb
+
+⚡ Done in 673ms
+exit=0
+
+$ pnpm --filter @workspace/trivia-game run build
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 4.49s
+exit=0
+
+$ pnpm --filter @workspace/mobile run build
+Copied 38 assets
+Updated bundle URLs
+Updating manifests and creating landing page...
+Manifests updated
+Build complete! Deploy to: https://d136c741-2813-4934-a5a4-c7a204eeb6f8-00-2myj6pjeweloe.picard.replit.dev
+exit=0
+== 7 ==
+
+$ grep -c "export function gradeChoice" artifacts/api-server/src/lib/grading.ts
+1
+exit=0
+== 8 (artifacts/api-server) ==
+$ pnpm run test
+# tests 140
+# pass 140
+# fail 0
+exit=0
+== 9 ==
+Restarted workflow `artifacts/api-server: API Server`.
+status=success (no shell exit code)
+Restarted workflow `artifacts/mobile: expo`.
+status=success (no shell exit code)
+Restarted workflow `artifacts/trivia-game: web`.
+status=success (no shell exit code)
+Restarted workflow `artifacts/mockup-sandbox: Component Preview Server`.
+status=success (no shell exit code)
+$ curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/healthz
+200
+exit=0
+== 10 ==
+$ git ls-files artifacts/mobile/static-build | wc -l
+0
+exit=0
+$ git status --short | head -20
+?? qt-diagnostics-tmp.txt
+exit=0
+END OF REPORT
